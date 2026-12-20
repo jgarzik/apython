@@ -43,7 +43,7 @@ extern bool_true
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern builtin_int_fn
-extern ap_strcmp
+extern str_data_cmp
 
 ;; ============================================================================
 ;; 1. builtin_abs(args, nargs) - abs(x)
@@ -330,7 +330,7 @@ DEF_FUNC int_type_call, ITC_FRAME
     push r9
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "base"
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax               ; save strcmp result
     pop r9
     pop r8
@@ -943,7 +943,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     push r11
     lea rdi, [r11 + PyStrObject.data]
     CSTRING rsi, "number"
-    call ap_strcmp
+    call str_data_cmp
     mov edx, eax
     pop r11
     pop r10
@@ -971,7 +971,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     push r11
     lea rdi, [r11 + PyStrObject.data]
     CSTRING rsi, "ndigits"
-    call ap_strcmp
+    call str_data_cmp
     mov edx, eax
     pop r11
     pop r10
@@ -1467,7 +1467,7 @@ DEF_FUNC complex_type_call, CTC_FRAME_KW
     push r9
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "real"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ctc_kw_real
     mov rcx, [rsp + 8]
@@ -1476,7 +1476,7 @@ DEF_FUNC complex_type_call, CTC_FRAME_KW
     mov rdx, [rdx + rcx*8]
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ctc_kw_bad
     mov edx, 1

@@ -20,7 +20,7 @@ extern ap_free
 extern list_clear
 extern list_grow_items
 extern ap_memmove
-extern ap_strcmp
+extern str_data_cmp
 extern obj_decref
 extern list_append_slow
 extern list_type
@@ -442,7 +442,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     push rdi
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "reverse"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     pop rdi
     pop r11
@@ -489,7 +489,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     push rdi
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "key"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     pop rdi
     pop r11

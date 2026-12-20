@@ -26,6 +26,7 @@ extern ast_set_ctx
 extern exc_SyntaxError_type
 extern comp_msg_start
 extern comp_msg_cstr
+extern str_data_cmp
 extern ap_strcmp
 extern ast_child
 extern comp_error_node
@@ -350,12 +351,12 @@ DEF_FUNC_LOCAL pss_py2_statement, PPS_FRAME
 
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "print"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pps_report
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "exec"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pps_no
 
@@ -1848,7 +1849,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     jz .pnf_done
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__future__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pnf_done
 
@@ -1889,7 +1890,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     ; `braces` has had its own answer since 3.0 and is not "is not defined".
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "braces"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pnf_braces
 
@@ -1904,7 +1905,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     mov rax, [rbp - PNF_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "annotations"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pnf_barry
     mov dword [rbx + Comp.future_anno], 1
@@ -1913,7 +1914,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     mov rax, [rbp - PNF_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "barry_as_FLUFL"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pnf_next
     mov dword [rbx + Comp.future_barry], CO_FUTURE_BARRY_AS_BDFL

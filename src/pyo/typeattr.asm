@@ -31,7 +31,7 @@ extern str_from_cstr
 extern user_type_metatype
 extern func_type
 extern method_new
-extern ap_strcmp
+extern str_data_cmp
 extern str_type
 extern dict_new
 extern dict_del_opt
@@ -1245,7 +1245,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1259,7 +1259,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1270,7 +1270,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__bases__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1288,7 +1288,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1312,7 +1312,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1324,7 +1324,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__type_params__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1333,7 +1333,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1352,19 +1352,19 @@ DEF_FUNC type_setattr
     push rdx
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ts_special_audit_emit
     mov rax, [rsp + 8]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ts_special_audit_emit
     mov rax, [rsp + 8]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__type_params__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ts_special_audit_skip
 .ts_special_audit_emit:
@@ -1888,7 +1888,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len1
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_class
 .tga_len1:
@@ -1898,7 +1898,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len_name
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rel tga_name_str]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_name
 .tga_len_name:
@@ -1912,7 +1912,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len2
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_qualname
 .tga_len2:
@@ -1921,7 +1921,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len3
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_module
 .tga_len3:
@@ -1930,7 +1930,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len4
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_dict
 .tga_len4:
@@ -1939,7 +1939,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len5
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__mro__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_mro
 .tga_len5:
@@ -1948,7 +1948,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len6
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__bases__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_bases
 .tga_len6:
@@ -1957,7 +1957,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len7
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__base__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_base
 .tga_len7:
@@ -1970,7 +1970,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len8
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__basicsize__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_basicsize
 .tga_len8:
@@ -1979,7 +1979,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len9
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__itemsize__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_itemsize
 .tga_len9:
@@ -1988,7 +1988,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len10
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dictoffset__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_dictoffset
 .tga_len10:
@@ -1997,7 +1997,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len11
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__weakrefoffset__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_weakrefoffset
 .tga_len11:
@@ -2010,7 +2010,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len12
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__flags__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_flags
 .tga_len12:
@@ -2026,7 +2026,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len13
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__annotations__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_annotations
 .tga_len13:
@@ -2035,7 +2035,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len14
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__abstractmethods__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_abstractmethods
 .tga_len14:
@@ -2044,7 +2044,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len15
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__type_params__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_type_params
 .tga_len15:
@@ -2053,7 +2053,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len16
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__text_signature__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_text_sig
 .tga_len16:
@@ -2062,7 +2062,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len17
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_doc
 .tga_len17:

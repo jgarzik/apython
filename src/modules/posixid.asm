@@ -56,7 +56,7 @@ extern structseq_getattr
 extern type_type
 extern sys_ioctl
 extern str_type
-extern ap_strcmp
+extern str_data_cmp
 extern sysconf
 extern __errno_location
 extern exc_fetch
@@ -940,22 +940,22 @@ DEF_FUNC_LOCAL posixid_sendfile, SF_FRAME
     sub rsp, 8
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "out_fd"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sf_kw_out
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "in_fd"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sf_kw_in
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "offset"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sf_kw_off
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "count"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sf_kw_cnt
     add rsp, 16
@@ -1386,7 +1386,7 @@ DEF_FUNC_LOCAL posixid_sysconf, 16
     test rsi, rsi
     jz .psc_unknown
     lea rdi, [rbx + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .psc_found
     add r12, 16
@@ -2543,7 +2543,7 @@ DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
     push rsi
     push rsi
     mov rsi, r8
-    call ap_strcmp
+    call str_data_cmp
     pop rsi
     pop rsi
     test eax, eax

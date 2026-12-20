@@ -2557,8 +2557,8 @@ DEF_FUNC_LOCAL ref_getattr, 8
     mov rbx, rdi
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__callback__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jnz .rg_miss
     RT_LOCK_GATED weakref_lock

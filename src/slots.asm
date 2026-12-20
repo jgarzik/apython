@@ -1886,8 +1886,8 @@ DEF_FUNC type_install_slots, TIS_FRAME
     lea rdi, [rdi + PyStrObject.data]
     mov rbx, [rbp - TIS_ENTRY]
     mov rsi, [rbx + SlotEntry.name]
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     mov rax, [rbp - TIS_FOUND]
     jnz .own_definition_drop

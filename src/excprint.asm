@@ -19,7 +19,7 @@
 %include "macros.inc"
 %include "value.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern tb_lineno_of
 
 ; TB_LINENO dst -- dst = tb_lineno of the traceback in rbx, decoded on first
@@ -1421,13 +1421,13 @@ DEF_FUNC_LOCAL tb_write_exc_typename, TWN_FRAME
 .twn_have_mod:
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__main__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .twn_qual
     mov rax, [rbp - TWN_MOD]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .twn_qual
     mov rdi, [rbp - TWN_MOD]

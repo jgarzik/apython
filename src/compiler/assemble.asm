@@ -33,7 +33,7 @@ extern code_new
 extern code_spec_clear
 extern comp_error
 extern sym_at
-extern ap_strcmp
+extern str_data_cmp
 extern tuple_new
 extern comp_merge_owned
 extern op_meta
@@ -1634,7 +1634,7 @@ DEF_FUNC_LOCAL akb_is_cell, AIC_FRAME
     mov rdi, [rbx]
     lea rdi, [rdi + PyStrObject.data]
     mov rsi, [rbp - AIC_NAME]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .aic_yes
     add rbx, 8

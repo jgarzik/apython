@@ -25,7 +25,7 @@ extern obj_is_true
 extern set_oserror
 extern set_exception
 extern exc_TypeError_type
-extern ap_strcmp
+extern str_data_cmp
 extern posix_path_arg
 extern get_iterator
 extern call_iternext
@@ -317,7 +317,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "file_actions"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -329,7 +329,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "setpgroup"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -341,7 +341,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "resetids"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -353,7 +353,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "setsid"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -365,7 +365,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "setsigmask"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -377,7 +377,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "setsigdef"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -389,7 +389,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "scheduler"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax

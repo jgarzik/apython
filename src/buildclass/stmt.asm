@@ -17,7 +17,7 @@ extern bc_call_kw
 extern bc_prepare_name
 
 ; --- the rest of the tree ---
-extern ap_strcmp
+extern str_data_cmp
 extern builtins_dict_global
 extern dict_new
 extern eval_frame
@@ -89,7 +89,7 @@ DEF_FUNC_LOCAL bc_split_kwargs, BSK_FRAME
     mov rdi, [rdi + rax*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "metaclass"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .count_next
     inc qword [rbp - BSK_KEPT]
@@ -121,7 +121,7 @@ DEF_FUNC_LOCAL bc_split_kwargs, BSK_FRAME
     mov rdi, [rdi + rax*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "metaclass"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - BSK_I]
     mov rdx, [rbp - BSK_VALS]
     mov rdx, [rdx + rcx*8]              ; the value Value

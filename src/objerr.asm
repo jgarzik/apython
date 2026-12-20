@@ -25,7 +25,7 @@ extern rbt_typename
 extern value_type
 extern type_is_subtype
 extern builtin_arity_of
-extern ap_strcmp
+extern str_data_cmp
 
 ; --- recording ---
 extern set_exception
@@ -437,7 +437,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__setitem__"
     mov [rbp - RBA_TMP], rdx
-    call ap_strcmp
+    call str_data_cmp
     mov rdx, [rbp - RBA_TMP]
     test eax, eax
     jz .rba_wrapper_gap
@@ -446,7 +446,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__delitem__"
     mov [rbp - RBA_TMP], rdx
-    call ap_strcmp
+    call str_data_cmp
     mov rdx, [rbp - RBA_TMP]
     test eax, eax
     jz .rba_wrapper_gap
@@ -940,7 +940,7 @@ DEF_FUNC set_callable_arg, RCA_FRAME
     mov [rbp - RCA_HELD], rax
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .rca_drop_module
     mov rdi, [rbp - RCA_CUR]
@@ -2058,7 +2058,7 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [r9 + r10*8]
     lea rsi, [rsi + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax
     pop r10
     pop r9

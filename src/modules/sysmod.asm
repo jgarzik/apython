@@ -10,6 +10,8 @@ extern dict_set_str
 extern ap_strlen
 extern obj_decref
 extern obj_incref
+extern str_data_cmp
+extern cstr_data_cmp
 extern ap_strcmp
 extern str_from_cstr_heap
 extern str_new
@@ -1952,7 +1954,7 @@ DEF_FUNC_LOCAL sys_set_int_max_str_digits_func, SIM_FRAME
     mov rax, [rax]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "maxdigits"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .set_imsd_missing
 
@@ -2343,7 +2345,7 @@ DEF_FUNC_LOCAL sys_getunicodeinternedsize_func, SGUI_FRAME
     mov rax, [rax]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sm_kw_only_immortal]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     mov rax, [rbp - SGUI_ARGS]
@@ -2930,7 +2932,7 @@ DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
     CSTRING rdi, "firstiter"
     push rcx
     push rsi
-    call ap_strcmp
+    call cstr_data_cmp
     pop rsi
     pop rcx
     test eax, eax

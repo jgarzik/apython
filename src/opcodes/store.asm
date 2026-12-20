@@ -401,8 +401,8 @@ DEF_FUNC op_store_attr, SA_FRAME
     mov rax, [rbp - SA_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .sa_class_err
     mov rdi, [rbp - SA_OBJ]
@@ -671,7 +671,7 @@ DEF_FUNC op_delete_attr, DA_FRAME
     mov rax, [rbp - DA_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .da_class_err
     mov rdi, [rbp - DA_OBJ]

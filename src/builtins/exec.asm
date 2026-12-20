@@ -18,7 +18,7 @@
 extern set_exception
 extern set_type_error_with_name
 extern rbt_append_cstr
-extern ap_strcmp
+extern str_data_cmp
 extern exc_TypeError_type
 extern exc_KeyError_type
 extern exc_NameError_type
@@ -79,7 +79,7 @@ DEF_FUNC exec_take_closure, XC_FRAME
     mov rbx, [rax + rcx*8]              ; the name, a str
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "closure"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .xc_bad_kw
     mov rax, [rbp - XC_NPOS]

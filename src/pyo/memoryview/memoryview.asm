@@ -7,6 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "value.inc"
+extern str_data_cmp
 extern ap_strcmp
 extern bool_false
 extern bool_true
@@ -1228,7 +1229,7 @@ MVG_FRAME equ 32            ; + 0 pushes = 32
     mov rdi, [rbp - MVG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, %1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz %2
 %endmacro

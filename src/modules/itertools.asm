@@ -456,7 +456,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     mov [rbp - EN_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "start"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     mov r11, [rbp - EN_S5]
     mov r9, [rbp - EN_S4]
@@ -504,7 +504,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     mov r10, [r10 + r9*8]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "iterable"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     mov r11, [rbp - EN_S5]
     mov r9, [rbp - EN_S4]
@@ -969,7 +969,7 @@ END_FUNC enumerate_dealloc
 ;; builtin_zip(args, nargs) -> ZipIterObject*
 ;; Fails: 0
 ;; Supports strict= kwarg (PEP 618)
-extern ap_strcmp
+extern str_data_cmp
 extern exc_ValueError_type
 extern bool_true
 ZP_ARGS    equ 8
@@ -1026,7 +1026,7 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     mov [rbp - ZP_S4], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "strict"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     mov r11, [rbp - ZP_S4]
     mov r9, [rbp - ZP_S3]

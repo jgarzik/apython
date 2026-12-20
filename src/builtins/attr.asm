@@ -394,8 +394,8 @@ DEF_FUNC_LOCAL setattr_impl
     mov rax, [rbx + ARG1]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jnz .setattr_no_attr_msg
     mov rdi, [rbx + ARG2]
@@ -528,7 +528,7 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     mov rax, [rbp - DA2_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .da2_no_attr_msg
     SET_EXC exc_TypeError_type, "can't delete __class__ attribute"

@@ -76,7 +76,7 @@ extern sys_getdents64
 extern sys_lstat
 extern sys_open
 extern sys_stat
-extern ap_strcmp
+extern str_data_cmp
 extern bool_false
 extern obj_as_index
 extern sys_dup
@@ -276,7 +276,7 @@ DEF_FUNC_LOCAL posixdir_follow_arg, PFA_FRAME
     mov r10, [rbx + r8*8]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "follow_symlinks"
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax
     pop r8
     pop rcx

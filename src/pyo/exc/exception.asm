@@ -42,7 +42,7 @@ extern type_repr
 extern type_type
 extern tuple_new
 extern tuple_type
-extern ap_strcmp
+extern str_data_cmp
 extern dict_new
 extern eg_dealloc
 extern exc_BaseExceptionGroup_type
@@ -430,35 +430,35 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
 
     ; Check "args"
     CSTRING rsi, "args"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_args
 
     ; Check "__context__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_context
 
     ; Check "__cause__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_cause
 
     ; Check "__suppress_context__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_suppress
 
     ; Check "__traceback__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_tb
 
@@ -467,7 +467,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; instance attribute in exc_dict.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "value"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .not_value
     mov rdi, rbx
@@ -486,31 +486,31 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "encoding"
     xor r14d, r14d
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "object"
     mov r14d, 1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "start"
     mov r14d, 2
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "end"
     mov r14d, 3
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "reason"
     mov r14d, 4
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     jmp .not_unicode_attr
@@ -572,49 +572,49 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "msg"
     xor r14d, r14d
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "filename"
     mov r14d, 1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "lineno"
     mov r14d, 2
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "offset"
     mov r14d, 3
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "text"
     mov r14d, 4
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "end_lineno"
     mov r14d, 5
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "end_offset"
     mov r14d, 6
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "print_file_and_line"
     mov r14d, 7
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     jmp .not_syntax_attr
@@ -764,32 +764,32 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; exc_dict, which the walk above has already consulted.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_name_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "obj"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_attr_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "path"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_import_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "name_from"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_import_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "msg"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_import_msg
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "code"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_system_exit_code
     jmp .eg_miss
@@ -1159,7 +1159,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_not_class
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .esa_not_class
     mov rdi, rbx
@@ -1186,27 +1186,27 @@ DEF_FUNC exc_setattr, ESA_FRAME
     ; fields in sync.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_args
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_cause
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_context
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_tb
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_suppress
     ; And `e.__dict__ = {...}` REPLACES the dict rather than putting an entry
@@ -1214,7 +1214,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     ; what every other object does.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_dict
     ; ap_strcmp clobbers the argument registers, so the value and its tag come
@@ -1277,7 +1277,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_tb
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_args
 .esa_del_chk_tb:
@@ -1285,7 +1285,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_cause
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_cause:
@@ -1293,7 +1293,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_ctx
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_ctx:
@@ -1301,7 +1301,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_supp
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_supp:
@@ -1309,7 +1309,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_dict:
@@ -1317,7 +1317,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_delete_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .esa_delete_dict
 .esa_del_slot:
@@ -2784,7 +2784,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     sub rsp, 8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .etc_kw_name
     mov r8, [rsp + 16]
@@ -2794,19 +2794,19 @@ DEF_FUNC exc_type_call, ETC_FRAME
     cmp qword [rbp - ETC_KWFAM], 1
     je .etc_kw_cmp_obj
     CSTRING rsi, "path"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .etc_kw_second
     mov r8, [rsp + 16]
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "name_from"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .etc_kw_third
     jmp .etc_kw_bad
 .etc_kw_cmp_obj:
     CSTRING rsi, "obj"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .etc_kw_second
 .etc_kw_bad:

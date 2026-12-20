@@ -18,7 +18,7 @@ extern obj_decref
 extern obj_incref
 extern obj_as_index
 extern str_from_cstr
-extern ap_strcmp
+extern str_data_cmp
 extern type_type
 extern frame_object_type
 extern set_exception
@@ -141,7 +141,7 @@ DEF_FUNC_LOCAL traceback_setattr, TBS_FRAME
     push rdx                    ; pad: ap_strcmp below is a call
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "tb_next"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rdx
     test eax, eax
@@ -203,19 +203,19 @@ DEF_FUNC_LOCAL traceback_setattr, TBS_FRAME
     mov rdi, [rbp - TBS_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "tb_lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbs_not_writable
     mov rdi, [rbp - TBS_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "tb_frame"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbs_readonly
     mov rdi, [rbp - TBS_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "tb_lasti"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbs_readonly
     mov rdi, [rbp - TBS_SELF]
@@ -248,28 +248,28 @@ DEF_FUNC traceback_getattr
     ; Check "tb_lineno"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "tb_lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tb_get_lineno
 
     ; Check "tb_next"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "tb_next"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tb_get_next
 
     ; Check "tb_frame"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "tb_frame"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tb_get_frame
 
     ; Check "tb_lasti"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "tb_lasti"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tb_get_lasti
 
@@ -427,22 +427,22 @@ DEF_FUNC_LOCAL traceback_tp_new, TBN_FRAME
     push rdi
     sub rsp, 8
     CSTRING rsi, "tb_next"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbn_kw_slot0
     mov rdi, [rsp + 8]
     CSTRING rsi, "tb_frame"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbn_kw_slot1
     mov rdi, [rsp + 8]
     CSTRING rsi, "tb_lasti"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbn_kw_slot2
     mov rdi, [rsp + 8]
     CSTRING rsi, "tb_lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tbn_kw_slot3
     add rsp, 16

@@ -25,7 +25,8 @@ extern str_type
 extern dict_new
 extern type_type
 extern none_singleton
-extern ap_strcmp
+extern str_data_cmp
+extern cstr_data_cmp
 extern str_from_cstr_heap
 extern obj_call_n
 extern exc_AttributeError_type
@@ -292,7 +293,7 @@ DEF_FUNC_LOCAL module_public_name
     test rsi, rsi
     jz .as_is
     lea rdi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .found
     add rbx, 16
@@ -324,7 +325,7 @@ DEF_FUNC_LOCAL module_is_wrapped_name
     test rsi, rsi
     jz .no
     lea rdi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     add rbx, 8
     test eax, eax
     jnz .next
@@ -702,7 +703,7 @@ DEF_FUNC module_getattr, MG_FRAME
     jne .normal_lookup
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel ma_dunder_dict]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .normal_lookup
 
@@ -745,7 +746,7 @@ DEF_FUNC module_getattr, MG_FRAME
     jne .mg_chk_getattr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__annotations__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .mg_chk_getattr
     call dict_new
@@ -776,7 +777,7 @@ DEF_FUNC module_getattr, MG_FRAME
     jne .mg_load_getattr
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel mg_dunder_getattr]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mg_really_not_found
 .mg_load_getattr:
@@ -914,13 +915,13 @@ DEF_FUNC module_setattr
     sub rsp, 8
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ms_dict_readonly_pop
     mov rax, [rsp + 16]         ; saved rsi (name)
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop rdx
     pop rsi
@@ -1178,7 +1179,7 @@ DEF_FUNC module_repr, MR_FRAME
     mov [rbp - MR_TMP], r8
     mov [rbp - MR_TMP2], r9
     mov [rbp - MR_TMP3], rsi
-    call ap_strcmp
+    call cstr_data_cmp
     mov rsi, [rbp - MR_TMP3]
     mov r9, [rbp - MR_TMP2]
     mov r8, [rbp - MR_TMP]
@@ -1685,7 +1686,7 @@ DEF_FUNC namespace_getattr, NSG_FRAME
     ; caller add attributes in bulk.  vars(ns) asks the same question.
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .nsg_lookup
     mov rax, [rbx + PySimpleNamespaceObject.ns_dict]

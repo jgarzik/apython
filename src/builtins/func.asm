@@ -16,7 +16,7 @@
 %include "opcodes.inc"
 
 extern type_short_name
-extern ap_strcmp
+extern str_data_cmp
 extern bfg_get_cached
 extern bfr_close
 extern bfr_function_open
@@ -83,56 +83,56 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ; all do -- so a shared tp_dict entry answered True for `len`.
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__get__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_get
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_name
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_qualname
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_module
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__self__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_self
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_objclass
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_doc
 
     mov rdi, [rbp - BFG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__text_signature__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .bfg_text_sig
 

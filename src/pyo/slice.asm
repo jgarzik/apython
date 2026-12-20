@@ -22,7 +22,7 @@ extern exc_ValueError_type
 extern type_type
 extern exc_TypeError_type
 extern obj_as_index_clamped_msg
-extern ap_strcmp
+extern str_data_cmp
 
 ;; ============================================================================
 ;; slice_new(rdi=start Value, rsi=stop Value, rdx=step Value) -> PySliceObject*
@@ -629,19 +629,19 @@ DEF_FUNC_LOCAL slice_getattr
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "start"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sg_start
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "stop"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sg_stop
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "step"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sg_step
 

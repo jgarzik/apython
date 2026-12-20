@@ -909,7 +909,7 @@ extern str_from_cstr
 extern builtin_func_getattr
 extern builtin_func_call
 extern classmethod_bind
-extern ap_strcmp
+extern str_data_cmp
 
 section .rodata
 cmd_open_str:    db "<method '", 0
@@ -990,35 +990,35 @@ DEF_FUNC classmethod_descr_getattr, CDG_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cmd_a_objclass]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .cdg_objclass
 
     mov rsi, [rbp - CDG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cmd_a_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .cdg_fwd
 
     mov rsi, [rbp - CDG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cmd_a_qualname]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .cdg_fwd
 
     mov rsi, [rbp - CDG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cmd_a_doc]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .cdg_fwd
 
     mov rsi, [rbp - CDG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cmd_a_textsig]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jne .cdg_miss
 

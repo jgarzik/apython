@@ -39,7 +39,7 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_NotImplementedError_type
-extern ap_strcmp
+extern str_data_cmp
 extern ap_malloc
 extern ap_free
 extern posix_path_arg
@@ -217,7 +217,7 @@ DEF_FUNC_LOCAL pat_find_kw, PFK_FRAME
     mov rax, [rcx + rbx*8]
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [rbp - PFK_NAME]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pfkw_hit
     inc rbx

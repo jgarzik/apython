@@ -18,7 +18,7 @@ extern eval_frame
 extern frame_free
 extern str_from_cstr
 extern type_type
-extern ap_strcmp
+extern str_data_cmp
 extern set_exception
 extern exc_new
 extern exc_TypeError_type
@@ -2468,19 +2468,19 @@ DEF_FUNC async_gen_getattr
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "asend"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .aga_asend
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "aclose"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .aga_aclose
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "athrow"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .aga_athrow
 

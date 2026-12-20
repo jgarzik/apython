@@ -13,7 +13,7 @@
 
 extern _gen_throw_impl
 extern add_class_getitem
-extern ap_strcmp
+extern str_data_cmp
 extern async_add_getset
 extern async_add_method
 extern async_call_method
@@ -1788,7 +1788,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     lea rsi, [rel tkw_coro]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax
@@ -1804,7 +1804,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     lea rsi, [rel tkw_loop]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax
@@ -1818,7 +1818,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     lea rsi, [rel tkw_name]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax
@@ -1832,7 +1832,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     lea rsi, [rel tkw_context]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax
@@ -1846,7 +1846,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     lea rsi, [rel tkw_eager_start]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax
@@ -2128,7 +2128,7 @@ DEF_FUNC_LOCAL task_method_cancel, TC_FRAME
     mov rdx, [rdx]
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel tkw_msg]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .do_cancel
@@ -2433,7 +2433,7 @@ DEF_FUNC_LOCAL task_method_get_stack, TGS_FRAME
     mov rdx, [rdx]
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel tkw_limit]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .invoke
@@ -2506,7 +2506,7 @@ DEF_FUNC_LOCAL task_method_print_stack, TPS_FRAME
     lea rsi, [rel tkw_limit]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax
@@ -2519,7 +2519,7 @@ DEF_FUNC_LOCAL task_method_print_stack, TPS_FRAME
     lea rsi, [rel tkw_file]
     push r9
     sub rsp, 8
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r9
     test eax, eax

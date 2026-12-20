@@ -13,7 +13,7 @@
 extern float_type
 extern ap_malloc
 extern ap_free
-extern ap_strcmp
+extern str_data_cmp
 extern str_from_cstr
 extern str_require_str
 extern obj_decref
@@ -332,7 +332,7 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     jne .ofs_try_little
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "big"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ofs_big
 .ofs_try_little:
@@ -341,7 +341,7 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     jne .ofs_bad
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "little"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ofs_bad
     mov rax, -1
@@ -402,7 +402,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
 
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "signed"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .itb_kw_not_signed
     mov rdi, [rbp - ITB_KWVAL]
@@ -416,7 +416,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     mov r10, [rbp - ITB_KWNAME]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "length"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .itb_kw_not_length
     mov rdi, [rbp - ITB_KWVAL]
@@ -430,7 +430,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     mov r10, [rbp - ITB_KWNAME]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "byteorder"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .itb_kw_unknown
     mov rdi, [rbp - ITB_KWVAL]
@@ -608,7 +608,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "signed"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ifb_kw_not_signed
     mov rdi, [rbp - IFB_KWVAL]
@@ -621,7 +621,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov r10, [rbp - IFB_KWNAME]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "byteorder"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ifb_kw_not_order
     mov rdi, [rbp - IFB_KWVAL]
@@ -637,7 +637,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov r10, [rbp - IFB_KWNAME]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "bytes"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ifb_kw_unknown
     mov r10, [rbp - IFB_KWVAL]
@@ -1972,13 +1972,13 @@ DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
 
     mov rdi, rbx
     CSTRING rsi, "double"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fgf_ieee
 
     mov rdi, rbx
     CSTRING rsi, "float"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .fgf_bad
 

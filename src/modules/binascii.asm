@@ -18,7 +18,7 @@ extern PyObject_GetBuffer
 extern PyBuffer_Release
 extern ap_free
 extern ap_malloc
-extern ap_strcmp
+extern str_data_cmp
 extern builtin_func_new_checked
 extern builtin_func_new_kw
 extern bytearray_type
@@ -288,7 +288,7 @@ DEF_FUNC_LOCAL ba_parse_one_kwbool, BPK_FRAME
     mov r11, [rdx]              ; kw name PyStrObject*
     lea rdi, [r11 + PyStrObject.data]
     mov rsi, [rbp - BPK_KWSTR]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw_name
 

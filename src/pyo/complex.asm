@@ -35,7 +35,7 @@ extern int_type
 extern bool_type
 extern float_type
 extern str_from_cstr
-extern ap_strcmp
+extern str_data_cmp
 extern ap_memcpy
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
@@ -1457,13 +1457,13 @@ DEF_FUNC_LOCAL complex_getattr, CG_FRAME
 
     mov rdi, rax
     lea rsi, [rel cx_name_real]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cg_real
 
     mov rdi, [rbp - CG_NAME]
     lea rsi, [rel cx_name_imag]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cg_imag
 

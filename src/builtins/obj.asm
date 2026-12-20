@@ -32,7 +32,7 @@ extern str_type
 extern bytes_type
 extern bytearray_type
 extern set_type_error_counted
-extern ap_strcmp
+extern str_data_cmp
 extern set_type_error_with_name
 
 extern exc_TypeError_type
@@ -729,7 +729,7 @@ DEF_FUNC builtin_sum, SM_FRAME
     mov rcx, [rcx]
     lea rdi, [rcx + PyStrObject.data]
     CSTRING rsi, "start"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .sum_bad_kw
     ; Must have exactly 1 positional (iterable) + 1 keyword (start) = 2 total.
@@ -1147,7 +1147,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov r10, [r9 + r8*8]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "key"
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax
     pop rdi
     pop r9
@@ -1171,7 +1171,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov r10, [r9 + r8*8]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "default"
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax
     pop rdi
     pop r9
@@ -3160,7 +3160,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "fromlist"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_fromlist
@@ -3168,7 +3168,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "level"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_level
@@ -3176,7 +3176,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "globals"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_globals
@@ -3184,7 +3184,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "locals"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_next
@@ -3192,7 +3192,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jnz .imp_kw_bad

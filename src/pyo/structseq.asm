@@ -40,6 +40,7 @@
 
 extern ap_malloc
 extern ap_free
+extern cstr_data_cmp
 extern ap_strcmp
 extern obj_decref
 extern obj_repr
@@ -191,7 +192,7 @@ DEF_FUNC structseq_getattr, SSG_FRAME
     mov rdi, [rax + rcx + StructSeqField.name]
     mov rsi, [rbp - SSG_NAME]
     lea rsi, [rsi + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .ssg_found
     inc rbx

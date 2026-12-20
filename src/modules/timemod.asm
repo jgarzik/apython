@@ -524,7 +524,7 @@ extern namespace_set
 extern bool_true
 extern bool_false
 extern set_type_error_with_name
-extern ap_strcmp
+extern str_data_cmp
 extern type_is_subtype
 
 DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
@@ -561,7 +561,7 @@ DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
     mov rdi, [rbp - TCI_ARGS]
     lea rdi, [rdi + PyStrObject.data]
     mov rsi, [rbx + TCI_NAME]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gci_found
     add rbx, TCI_ROW_SIZE

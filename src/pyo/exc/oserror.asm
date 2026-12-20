@@ -730,8 +730,8 @@ DEF_FUNC oserror_is_field, 16
     test rsi, rsi
     jz .written
     mov rdi, r12
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .found
     add rbx, 8
@@ -742,7 +742,7 @@ DEF_FUNC oserror_is_field, 16
 .written:
     mov rdi, r12
     lea rsi, [rel oserror_n_written]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     setz al
     movzx eax, al

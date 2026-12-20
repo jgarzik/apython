@@ -58,7 +58,7 @@ extern im_a_closed
 
 ; --- runtime / objects ---
 extern ap_free
-extern ap_strcmp
+extern str_data_cmp
 extern dict_add_new
 extern builtin_func_new
 extern property_type
@@ -404,7 +404,7 @@ DEF_FUNC_LOCAL tw_configure_inner, TCI_FRAME
     mov rax, [rbx + PyTextIOWrapperObject.t_errors]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel tw_str_strict]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .tc_classify_enc
     or dword [rbx + PyTextIOWrapperObject.t_flags], TW_STRICT_ERR

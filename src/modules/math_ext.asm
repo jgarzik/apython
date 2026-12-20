@@ -25,7 +25,7 @@ extern int_unwrap
 extern obj_decref
 extern set_type_error_with_name
 extern set_exception
-extern ap_strcmp
+extern str_data_cmp
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
@@ -135,7 +135,7 @@ DEF_FUNC math_nextafter, MNA_FRAME
     push rsi
     lea rdi, [rcx + PyStrObject.data]
     CSTRING rsi, "steps"
-    call ap_strcmp
+    call str_data_cmp
     pop rsi
     pop rdi
     test eax, eax

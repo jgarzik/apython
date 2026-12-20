@@ -15,7 +15,7 @@ extern type_getattr
 extern type_getattr_meta
 extern type_lookup_cached
 extern dunder_name_obj
-extern ap_strcmp
+extern str_data_cmp
 extern type_repr
 extern exc_TypeError_type
 extern func_type
@@ -766,7 +766,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_build
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jne .ird_build
     mov rdi, [rbp - IRD_MOD]

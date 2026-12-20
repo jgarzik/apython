@@ -2560,8 +2560,7 @@ END_FUNC pf_dictset
 
 ;; ============================================================================
 ;; pf_starred(Comp *c) -> node   -- *x, and **x for a dict display
-;; Legal only inside a display, a call or a target list; the emitters reject it
-;; anywhere else.
+;; The parser refuses it where the grammar has no place for it (par_expr).
 ;; ============================================================================
 ;; ============================================================================
 ;; pf_starred_call(Comp *c) -> node   -- the same, in a call or a subscript
@@ -3080,8 +3079,8 @@ DEF_FUNC in_call, ICL_FRAME
     sub rsp, 8
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__debug__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     pop rdx
     pop rax

@@ -525,35 +525,35 @@ IG_SELF   equ 8
 IG_NAME   equ 16
 IG_FRAME  equ 16            ; + 0 pushes = 16
 
-extern ap_strcmp
+extern str_data_cmp
 DEF_FUNC int_getattr, IG_FRAME
     mov [rbp - IG_SELF], rdi
     mov [rbp - IG_NAME], rsi
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "real"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_self_value
 
     mov rdi, [rbp - IG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "numerator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_self_value
 
     mov rdi, [rbp - IG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_zero
 
     mov rdi, [rbp - IG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "denominator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_one
 

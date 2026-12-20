@@ -1329,6 +1329,64 @@ DEF_FUNC_BARE ap_strcmp
     ret
 END_FUNC ap_strcmp
 
+;; ============================================================================
+;; str_data_cmp(rdi = a str's data, rsi = a C string) -> eax = 0 if equal
+;;
+;; ap_strcmp for a name that came from a program: a str may hold a NUL, and
+;; "name\0x" is not "name".  Nothing but zero has a meaning, and the registers
+;; changed are ap_strcmp's.
+;; ABI: leaf
+;; ============================================================================
+DEF_FUNC_BARE str_data_cmp
+    push rdi
+.fast8:
+    mov rax, [rdi]
+    mov rdx, [rsi]
+    cmp rax, rdx
+    jne .byte_loop
+    mov rcx, rax
+    sub rcx, [rel swar_ones]
+    not rax
+    and rcx, rax
+    and rcx, [rel swar_himask]
+    jnz .nul_within
+    add rdi, 8
+    add rsi, 8
+    jmp .fast8
+.nul_within:
+    bsf rcx, rcx                ; the lowest one set is the first NUL
+    shr ecx, 3
+    add rdi, rcx
+.same:
+    ; Equal up to the first NUL, which has to be the one after the str's last.
+    pop rcx
+    sub rdi, rcx
+    xor eax, eax
+    cmp rdi, [rcx - PyStrObject.data + PyStrObject.ob_size]
+    setne al
+    ret
+.byte_loop:
+    movzx eax, byte [rdi]
+    cmp al, [rsi]
+    jne .differ
+    test al, al
+    jz .same
+    inc rdi
+    inc rsi
+    jmp .byte_loop
+.differ:
+    pop rcx
+    mov eax, 1
+    ret
+END_FUNC str_data_cmp
+
+;; cstr_data_cmp(rdi = a C string, rsi = a str's data) -> eax = 0 if equal
+;; ABI: leaf
+DEF_FUNC_BARE cstr_data_cmp
+    xchg rdi, rsi
+    jmp str_data_cmp
+END_FUNC cstr_data_cmp
+
 
 ;; ============================================================================
 ;; ap_memfind(rdi = hay, rsi = hlen, rdx = needle, rcx = nlen)

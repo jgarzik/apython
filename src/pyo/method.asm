@@ -429,8 +429,8 @@ DEF_FUNC method_getattr, MG_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__self__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .mg_self
 
@@ -440,7 +440,7 @@ DEF_FUNC method_getattr, MG_FRAME
     mov rsi, [rbp - MG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__func__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mg_func
 
@@ -449,7 +449,7 @@ DEF_FUNC method_getattr, MG_FRAME
     mov rsi, [rbp - MG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mg_no_attr
 
@@ -1115,33 +1115,33 @@ DEF_FUNC method_wrapper_getattr, MWG_FRAME
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__self__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_self
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__text_signature__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
 

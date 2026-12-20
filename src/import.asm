@@ -2234,8 +2234,8 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     test rdi, rdi
     jz .ies_absent
     lea rsi, [rbx + PyStrObject.data]
-    extern ap_strcmp
-    call ap_strcmp
+    extern cstr_data_cmp
+    call cstr_data_cmp
     test eax, eax
     jz .ies_found
     add r12, 24

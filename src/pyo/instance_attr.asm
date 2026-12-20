@@ -16,7 +16,7 @@ extern obj_decref
 extern set_exception
 extern obj_incref
 extern dict_new
-extern ap_strcmp
+extern str_data_cmp
 extern exc_AttributeError_type
 extern exc_TypeError_type
 extern object_method_getattribute
@@ -1595,17 +1595,17 @@ DEF_FUNC instance_setattr, ISA_FRAME
     jne .sa_plain_name
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sa_set_class
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sa_layout_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__weakref__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sa_layout_weakref
 .sa_plain_name:

@@ -2364,7 +2364,7 @@ GSA_SELF  equ 8
 GSA_NAME  equ 16
 GSA_VAL   equ 24
 GSA_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-extern ap_strcmp
+extern str_data_cmp
 extern dict_get_str
 extern set_no_attribute_store
 DEF_FUNC gen_setattr, GSA_FRAME
@@ -2373,13 +2373,13 @@ DEF_FUNC gen_setattr, GSA_FRAME
     mov [rbp - GSA_VAL], rdx
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gsa_name
     mov rsi, [rbp - GSA_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gsa_qualname
     ; Known attribute in tp_dict -> "attribute '<name>' of '<type>' objects is not writable"

@@ -1988,21 +1988,21 @@ FG_SELF   equ 8
 FG_NAME   equ 16
 FG_FRAME  equ 16            ; + 0 pushes = 16
 
-extern ap_strcmp
+extern str_data_cmp
 DEF_FUNC_LOCAL float_getattr, FG_FRAME
     mov [rbp - FG_SELF], rdi
     mov [rbp - FG_NAME], rsi
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "real"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fg_real
 
     mov rdi, [rbp - FG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fg_imag
 

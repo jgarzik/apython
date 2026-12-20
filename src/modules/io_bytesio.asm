@@ -31,7 +31,7 @@ extern bytesio_flush_fn
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
-extern ap_strcmp
+extern str_data_cmp
 extern dict_add_new
 extern dict_copy_shallow
 extern dict_method_update
@@ -286,7 +286,7 @@ DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
     mov r10, [r10]                          ; kw name str
     lea rdi, [r10 + PyStrObject.data]
     lea rsi, [rel im_kw_initbytes]
-    call ap_strcmp
+    call str_data_cmp
     pop r9
     pop rdi
     test eax, eax

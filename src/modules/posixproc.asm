@@ -30,7 +30,7 @@ extern posix_path_arg
 extern posix_set_missing
 extern set_oserror
 extern list_append
-extern ap_strcmp
+extern str_data_cmp
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_RuntimeError_type
@@ -302,7 +302,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rax + rcx*8]              ; the keyword's name
     add rdi, PyStrObject.data
     CSTRING rsi, "before"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jz .prf_before
@@ -311,7 +311,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "after_in_parent"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jz .prf_parent
@@ -320,7 +320,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "after_in_child"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jnz .prf_unexpected
@@ -1283,7 +1283,7 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "pid"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PFO_I]
     test eax, eax
     jz .pfo_kw_pid
@@ -1291,7 +1291,7 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "flags"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PFO_I]
     test eax, eax
     jnz .pfo_badkw

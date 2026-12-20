@@ -9,7 +9,7 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern audit_emit_cstr2
 extern bytes_from_data
 extern comp_decode_bytes_source
@@ -444,7 +444,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     lea rax, [rel co_kw_names]
     mov rcx, [rbp - CO_KWJ]
     mov rsi, [rax + rcx*8]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .co_kw_match
     inc qword [rbp - CO_KWJ]

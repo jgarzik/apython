@@ -31,7 +31,7 @@ extern set_oserror
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern ap_strcmp
+extern str_data_cmp
 extern ap_malloc
 extern ap_free
 extern posix_path_arg
@@ -501,7 +501,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "offset_src"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -513,7 +513,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "offset_dst"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -527,7 +527,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "flags"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -692,7 +692,7 @@ DEF_FUNC_LOCAL pio_parse_follow_kw, PFK_FRAME
     mov rbx, rdi
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "follow_symlinks"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pfk_badkw
     mov rax, [rbp - PFK_NPOS]

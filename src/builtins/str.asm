@@ -24,7 +24,7 @@ extern value_type
 extern none_type
 extern obj_str
 extern obj_decref
-extern ap_strcmp
+extern str_data_cmp
 
 section .rodata
 str_too_many_msg: db "str() takes at most 3 arguments (", 0
@@ -104,17 +104,17 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     mov [rbp - SB_S3], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "object"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .str_kw_object
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "encoding"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .str_kw_encoding
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "errors"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .str_kw_errors
     mov r11, [rbp - SB_S3]

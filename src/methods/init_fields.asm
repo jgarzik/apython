@@ -10,7 +10,7 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_strcmp
+extern cstr_data_cmp
 extern getset_descr_type
 extern member_descr_new
 
@@ -70,7 +70,7 @@ DEF_FUNC type_fields_to_members, FTM_FRAME
     mov [rbp - FTM_KEY], rdi
     mov rsi, [r12 + DictEntry.key]
     add rsi, PyStrObject.data
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .wrap
     mov rdi, [rbp - FTM_KEY]

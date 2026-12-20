@@ -1472,8 +1472,8 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     jne .eki_chk_2
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "name"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .eki_kw_name
 .eki_chk_2:
@@ -1486,7 +1486,7 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     jne .eki_chk_nf
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eki_kw_second
 .eki_chk_nf:
@@ -1495,7 +1495,7 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     jne .eki_kw_bad
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "name_from"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eki_kw_third
     jmp .eki_kw_bad
@@ -1504,7 +1504,7 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     jne .eki_kw_bad
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "obj"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eki_kw_second
 .eki_kw_bad:

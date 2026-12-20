@@ -47,7 +47,7 @@ extern ap_free
 extern ap_malloc
 extern ap_memcpy
 extern snprintf
-extern ap_strcmp
+extern str_data_cmp
 extern ap_strlen
 extern bytes_like_ptr_len
 extern call_iternext
@@ -3087,7 +3087,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
 
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_start]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_end
     or qword [rbp - XSE_FLAGS], EV_START
@@ -3096,7 +3096,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_end]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_sns
     or qword [rbp - XSE_FLAGS], EV_END
@@ -3105,7 +3105,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_start_ns]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_ens
     or qword [rbp - XSE_FLAGS], EV_START_NS
@@ -3114,7 +3114,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_end_ns]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_com
     or qword [rbp - XSE_FLAGS], EV_END_NS
@@ -3123,7 +3123,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_comment]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_pi
     or qword [rbp - XSE_FLAGS], EV_COMMENT
@@ -3132,7 +3132,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_pi]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_ev
     or qword [rbp - XSE_FLAGS], EV_PI

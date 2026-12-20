@@ -18,7 +18,7 @@ extern generic_alias_as_number
 
 ; --- the rest of the tree ---
 extern builtin_sub_alloc
-extern ap_strcmp
+extern str_data_cmp
 extern bool_false
 extern bool_true
 extern dict_get
@@ -856,7 +856,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rdi, rsi
     CSTRING rsi, "builtins"
     push rdi
-    call ap_strcmp
+    call str_data_cmp
     pop rsi
     test eax, eax
     jz .gq_mod_drop_qual            ; "builtins" is left off
@@ -1154,7 +1154,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
 .gag_no_skip:
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__origin__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gag_origin
 
@@ -1163,7 +1163,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__args__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gag_args
 
@@ -1174,7 +1174,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__parameters__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gag_parameters
 
@@ -1183,14 +1183,14 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__unpacked__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .gag_unpacked
 
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__typing_unpacked_tuple_args__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .gag_unpacked_tuple_args
 
@@ -2738,7 +2738,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax
     push rcx
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     pop rcx
     pop rax
     test eax, eax
@@ -3078,7 +3078,7 @@ DEF_FUNC_LOCAL ga_is_attr_exception, 8  ; + 1 push = 16, 16-aligned
     push rdx
     sub rsp, 8
     mov rdi, rbx
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop rdx
     test eax, eax

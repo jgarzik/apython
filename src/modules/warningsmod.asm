@@ -9,7 +9,7 @@
 %include "opcodes.inc"
 %include "sync.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern ap_memcmp
 extern dict_new
 extern dict_get
@@ -2048,7 +2048,7 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
 
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_ignore]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ok_none
 
@@ -2066,7 +2066,7 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     mov rax, [rbp - WEC_ACT]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_error]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .chk_always_act
     ; Raise message directly (exc_install steals an owned ref)
@@ -2079,7 +2079,7 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     mov rax, [rbp - WEC_ACT]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_always]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .do_show
 
@@ -2096,7 +2096,7 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     mov rax, [rbp - WEC_ACT]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_once]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .chk_mod_act
     ; key2 = (text, category)
@@ -2145,7 +2145,7 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     mov rax, [rbp - WEC_ACT]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_module]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .chk_def_act
     mov rdi, [rbp - WEC_REG]
@@ -2174,7 +2174,7 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     mov rax, [rbp - WEC_ACT]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_default]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_action
 

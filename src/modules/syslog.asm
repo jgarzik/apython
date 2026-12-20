@@ -14,7 +14,7 @@
 %include "sync.inc"
 
 
-extern ap_strcmp
+extern str_data_cmp
 extern ap_strlen
 extern audit_emit_cstr0
 extern audit_emit_cstr1
@@ -341,7 +341,7 @@ DEF_FUNC_LOCAL syslog_openlog_fn, SOL_FRAME
     mov rax, [rax + rbx*8]              ; kw name PyStrObject*
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sl_kw_ident]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .kw_is_ident
 
@@ -350,7 +350,7 @@ DEF_FUNC_LOCAL syslog_openlog_fn, SOL_FRAME
     mov rax, [rax + rbx*8]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sl_kw_logoption]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .kw_is_opt
 
@@ -359,7 +359,7 @@ DEF_FUNC_LOCAL syslog_openlog_fn, SOL_FRAME
     mov rax, [rax + rbx*8]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sl_kw_facility]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .kw_is_fac
     jmp .bad_kw

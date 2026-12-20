@@ -18,7 +18,7 @@ extern generic_alias_traverse
 extern generic_alias_clear
 
 extern descr_alloc
-extern ap_strcmp
+extern str_data_cmp
 extern ap_malloc
 extern gc_track
 extern gc_dealloc
@@ -347,22 +347,22 @@ DEF_FUNC property_construct, PC_FRAME
     push rsi
     push rdi
     CSTRING rsi, "fget"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pc_kw_slot0
     mov rdi, [rsp]
     CSTRING rsi, "fset"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pc_kw_slot1
     mov rdi, [rsp]
     CSTRING rsi, "fdel"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pc_kw_slot2
     mov rdi, [rsp]
     CSTRING rsi, "doc"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pc_kw_bad
     mov edx, 3
@@ -1418,28 +1418,28 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_name
 
     mov rdi, [rbp - GDA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_qualname
 
     mov rdi, [rbp - GDA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_objclass
 
     mov rdi, [rbp - GDA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_doc
 .gda_miss:
@@ -1510,7 +1510,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     jz .gda_doc_static
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .gda_doc_chk_wr
     CSTRING rdi, "dictionary for instance variables"
@@ -1522,7 +1522,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     mov rdx, [rax + PyGetSetDescrObject.gs_name]
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "__weakref__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .gda_doc_none
     CSTRING rdi, "list of weak references to the object"
@@ -2231,7 +2231,7 @@ DEF_FUNC member_descr_getattr, MDA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_name
@@ -2239,7 +2239,7 @@ DEF_FUNC member_descr_getattr, MDA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_qualname
@@ -2247,14 +2247,14 @@ DEF_FUNC member_descr_getattr, MDA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_objclass
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mda_doc
 .mda_miss:
@@ -2833,7 +2833,7 @@ DEF_FUNC_LOCAL property_setattr, PSA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .psa_readonly
 

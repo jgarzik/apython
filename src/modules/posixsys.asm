@@ -31,7 +31,7 @@ extern set_type_error_counted
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
-extern ap_strcmp
+extern str_data_cmp
 extern ap_malloc
 extern ap_free
 extern posix_path_arg
@@ -559,7 +559,7 @@ DEF_FUNC_LOCAL psys_getrandom, GR_FRAME
     push rsi
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "flags"
-    call ap_strcmp
+    call str_data_cmp
     pop rsi
     pop rdi
     test eax, eax
@@ -1658,7 +1658,7 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "dir_fd"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -1686,7 +1686,7 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "mode"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -1711,7 +1711,7 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -1828,7 +1828,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "dir_fd"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -1856,7 +1856,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "mode"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -1881,7 +1881,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "device"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -1906,7 +1906,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax
     pop r9
     pop rax
@@ -2209,7 +2209,7 @@ DEF_FUNC_LOCAL psys_lookup_name, 16
     test rsi, rsi
     jz .pln_unrec
     lea rdi, [rbx + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pln_hit
     add r12, 16

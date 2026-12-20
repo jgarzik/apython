@@ -16,7 +16,8 @@ extern ap_malloc
 extern ap_memcpy
 extern ap_memcmp
 extern ap_memset
-extern ap_strcmp
+extern str_data_cmp
+extern cstr_data_cmp
 extern obj_decref
 extern obj_incref
 extern obj_richcompare_bool
@@ -514,14 +515,14 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; Check for co_kwonlyargcount
     lea rdi, [rel co_attr_kwonlyargcount]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_kwonlyargcount
 
     ; Check for co_argcount
     lea rdi, [rel co_attr_argcount]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_argcount
 
@@ -529,19 +530,19 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; co_localsplusnames this code object keeps, by the parallel kinds string.
     lea rdi, [rel co_attr_varnames]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_varnames
 
     lea rdi, [rel co_attr_cellvars]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_cellvars
 
     lea rdi, [rel co_attr_freevars]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_freevars
 
@@ -549,12 +550,12 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; a despecialized bytes copy of the code object's bytecode.
     lea rdi, [rel co_n_code]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_code
     lea rdi, [rel co_n_code_adaptive]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_code
 
@@ -563,7 +564,7 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; some debuggers, and test_code itself.
     lea rdi, [rel co_n_lnotab]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_lnotab
 
@@ -577,7 +578,7 @@ DEF_FUNC code_getattr, CGA_FRAME
     jz .cg_not_found
     mov [rbp - CGA_TMP], r8
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     mov r8, [rbp - CGA_TMP]
     test eax, eax
     jz .cg_found
@@ -2147,7 +2148,7 @@ DEF_FUNC code_method_replace, CR_FRAME
     jz .cr_unknown_kw
     mov [rbp - CR_TMP], r8
     lea rsi, [r13 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     mov r8, [rbp - CR_TMP]
     test eax, eax
     jz .cr_apply
@@ -2222,17 +2223,17 @@ DEF_FUNC code_method_replace, CR_FRAME
     ; Check the three localsplus name-tuple keywords
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "co_varnames"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cr_set_varnames
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "co_freevars"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cr_set_freevars
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "co_cellvars"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cr_set_cellvars
     FAIL exc_TypeError_type, "replace() got an unexpected keyword argument", .cr_fail_spec

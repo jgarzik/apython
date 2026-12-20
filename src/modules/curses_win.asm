@@ -21,7 +21,7 @@ CF_S64 equ 64
 ; --- runtime / objects ---
 extern ap_free
 extern ap_malloc
-extern ap_strcmp
+extern str_data_cmp
 extern ap_strlen
 extern bool_false
 extern bool_true
@@ -258,7 +258,7 @@ DEF_FUNC_LOCAL cw_getattr, 8
     mov rbx, rdi
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "encoding"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .miss
     mov rax, [rbx + CURSES_WIN_ENC]
@@ -287,7 +287,7 @@ DEF_FUNC_LOCAL cw_setattr, CWS_FRAME
     mov [rbp - CWS_VAL], rdx
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "encoding"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .no_attr
     mov rbx, [rbp - CWS_VAL]

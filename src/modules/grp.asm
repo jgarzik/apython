@@ -15,7 +15,7 @@
 
 extern ap_free
 extern ap_realloc
-extern ap_strcmp
+extern str_data_cmp
 extern ap_strlen
 extern builtin_func_new_checked
 extern builtin_func_new_kw
@@ -144,7 +144,7 @@ DEF_FUNC_LOCAL grp_parse_one_arg, POA_FRAME
     mov rax, [rax]                      ; kw_names[0] (PyStrObject*)
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [rbp - POA_KW]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     mov rax, [rbp - POA_ARGS]

@@ -2330,8 +2330,8 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "sep"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     pop r9
     pop rcx
     test eax, eax
@@ -2347,7 +2347,7 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     mov r8, [rax + rcx*8]
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "maxsplit"
-    call ap_strcmp
+    call str_data_cmp
     pop r9
     pop rcx
     test eax, eax

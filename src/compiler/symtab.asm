@@ -2478,7 +2478,7 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     sub rsp, 8
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sym_classdict_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .stp_reserved
     mov rdx, [rsp + 8]
@@ -3088,8 +3088,8 @@ DEF_FUNC_LOCAL sym_check_debug, SCD_FRAME
     mov [rbp - SCD_DEL], rcx
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel sym_debug_name]
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jnz .scd_ok
     mov rdi, [rbp - SCD_COMP]

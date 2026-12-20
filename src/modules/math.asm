@@ -96,7 +96,7 @@ extern ceil
 extern trunc
 extern ldexp
 extern __gmpz_mul
-extern ap_strcmp
+extern str_data_cmp
 extern get_iterator_opt
 extern obj_binary_op
 extern tuple_type
@@ -1644,7 +1644,7 @@ DEF_FUNC math_bind_kw_named, MBK_FRAME
     sub rsp, 8
     lea rdi, [r8 + PyStrObject.data]
     mov rsi, rax
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop r10
     pop r9

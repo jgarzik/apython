@@ -12,6 +12,7 @@
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
+extern str_data_cmp
 extern ap_strcmp
 extern dunder_call_3
 extern obj_decref
@@ -622,13 +623,13 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     mov [rbp - TSC_NAME], rdi                   ; borrowed, until it is mangled
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tsc_next
     mov rdi, [rbp - TSC_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__weakref__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tsc_next
 
@@ -648,13 +649,13 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     mov rdi, [rbp - TSC_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__classcell__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tsc_release
     mov rdi, [rbp - TSC_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__classdictcell__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tsc_release
     test qword [rbp - TSC_FILLED], TSC_FILLED_MODULE
@@ -662,7 +663,7 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     mov rdi, [rbp - TSC_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tsc_release
 .tsc_not_module:
@@ -671,7 +672,7 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     mov rdi, [rbp - TSC_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .tsc_conflict
 
@@ -757,12 +758,12 @@ DEF_FUNC type_sort_slots, TSS_FRAME
     ja .tss_collect
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tss_collect
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__weakref__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tss_collect
     mov rdi, rbx

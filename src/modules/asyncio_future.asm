@@ -18,7 +18,7 @@
 %include "value.inc"
 
 extern add_class_getitem
-extern ap_strcmp
+extern str_data_cmp
 extern async_add_getset
 extern async_add_method
 extern async_call_method
@@ -996,7 +996,7 @@ DEF_FUNC_LOCAL future_method_init, FI_FRAME
     mov [rbp - FI_LOOP], r9
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_loop]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .do_init
@@ -1224,7 +1224,7 @@ DEF_FUNC_LOCAL future_method_cancel, FC_FRAME
     mov [rbp - FC_MSG], r9
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_msg]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .do_cancel
@@ -1386,7 +1386,7 @@ DEF_FUNC_LOCAL future_method_add_done_callback, FMA_FRAME
     mov rdx, [rdx]
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_context]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .have_args

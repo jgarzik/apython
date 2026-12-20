@@ -6,7 +6,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern ga_emit_name
 extern generic_alias_new
 extern generic_alias_type
@@ -206,21 +206,21 @@ DEF_FUNC union_getattr, 8            ; 1 pushes, so rsp is 16-aligned
     sub rsp, 8
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__args__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ug_args
 
     mov rax, [rsp + 8]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__parameters__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ug_params
 
     mov rax, [rsp + 8]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ug_module
 

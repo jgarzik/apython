@@ -20,7 +20,7 @@
 %include "object.inc"
 
 extern property_type
-extern ap_strcmp
+extern str_data_cmp
 extern obj_decref
 extern method_new
 extern bool_true
@@ -57,28 +57,28 @@ DEF_FUNC property_getattr
 
     ; Check "__doc__"
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_doc
 
     ; Check "fget"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "fget"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_fget
 
     ; Check "fset"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "fset"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_fset
 
     ; Check "fdel"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "fdel"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_fdel
 
@@ -344,7 +344,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov [rbp - DF_NAME], rsi    ; a push here would unalign rsp for ap_strcmp
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_func_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .have
     ; __wrapped__ is the same slot under CPython 3.10's second name, and
@@ -352,7 +352,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_wrapped_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .have
 
@@ -360,7 +360,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_dict_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .get_dict
 
@@ -382,25 +382,25 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .forward
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_qualname]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .forward
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_doc]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .forward
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_module]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jne .none
 
@@ -474,13 +474,13 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     ; Reject __func__ and __wrapped__ (readonly attributes)
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_func_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .dfs_readonly
     mov rsi, [rbp - DFS_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_wrapped_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .dfs_readonly
 
@@ -488,7 +488,7 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     mov rsi, [rbp - DFS_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_dict_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .dfs_set_dict
 

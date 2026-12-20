@@ -39,7 +39,7 @@ extern sys_flock
 extern sys_ioctl
 extern sys_dup2
 extern sys_dup3
-extern ap_strcmp
+extern str_data_cmp
 extern bytes_from_data
 extern bytes_type
 extern bytearray_type
@@ -617,7 +617,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "inheritable"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PD2_I]
     test eax, eax
     jz .pd2_kw_inh
@@ -625,7 +625,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "fd"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PD2_I]
     test eax, eax
     jz .pd2_kw_fd
@@ -633,7 +633,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "fd2"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PD2_I]
     test eax, eax
     jnz .pd2_badkw

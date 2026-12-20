@@ -14,7 +14,7 @@ extern dict_get_mro
 extern ap_free
 extern str_from_cstr
 extern dict_new
-extern ap_strcmp
+extern str_data_cmp
 extern str_type
 extern bool_false
 extern bool_true
@@ -1754,14 +1754,14 @@ DEF_FUNC obj_generic_attr, OGA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .oga_class
 
     mov rdi, [rbp - OGA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .oga_dict
 
@@ -2776,7 +2776,7 @@ DEF_FUNC type_repr, TR_FRAME
     CSTRING rsi, "builtins"
     push rax
     push rdx
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax                ; the verdict, before the restores overwrite it
     pop rdx
     pop rax

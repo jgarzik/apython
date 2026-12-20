@@ -31,7 +31,7 @@
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
-extern ap_strcmp
+extern str_data_cmp
 extern builtin_dir
 extern dict_get
 extern dict_type
@@ -898,7 +898,7 @@ DEF_FUNC_LOCAL sg_is_stdlib, SIS_FRAME
     jz .sis_no
     mov rdi, [rbp - SIS_NAME]
     lea rdi, [rdi + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sis_yes
     add qword [rbp - SIS_PTR], 8

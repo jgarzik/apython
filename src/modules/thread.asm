@@ -75,7 +75,7 @@ extern exc_ValueError_type
 extern exc_OverflowError_type
 extern obj_is_true
 extern math_to_double
-extern ap_strcmp
+extern str_data_cmp
 extern snprintf
 extern builtin_func_new_checked
 extern interp_finalizing
@@ -1703,7 +1703,7 @@ DEF_FUNC_LOCAL tl_parse_acquire_args, TLA_FRAME
     mov rdi, [rax + rbx*8]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel tl_kw_blocking]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tla_kw_is_blk
     mov rax, [rbp - TLA_KW]
@@ -1711,7 +1711,7 @@ DEF_FUNC_LOCAL tl_parse_acquire_args, TLA_FRAME
     mov rdi, [rax + rbx*8]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel tl_kw_timeout]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tla_kw_is_tmo
     SET_EXC exc_TypeError_type, "acquire() got an unexpected keyword argument"

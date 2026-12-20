@@ -34,7 +34,7 @@ extern bool_type
 extern int_to_i64
 extern slice_type
 extern slice_indices
-extern ap_strcmp
+extern str_data_cmp
 
 extern bytearray_data
 extern bytearray_empty_data
@@ -2554,7 +2554,7 @@ DEF_FUNC bytes_bind_args, BBA_FRAME
     jne .next_slot
     mov rsi, [rax + rcx]
     lea rdi, [rdx + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .matched
 .next_slot:

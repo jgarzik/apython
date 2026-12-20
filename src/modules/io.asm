@@ -533,7 +533,7 @@ extern bool_true
 extern bool_false
 extern obj_is_true
 extern obj_getattr_opt
-extern ap_strcmp
+extern str_data_cmp
 extern obj_repr
 extern str_concat
 extern dict_get
@@ -1006,7 +1006,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov r10, [r9 + r8*8]            ; the name
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "closefd"
-    call ap_strcmp
+    call str_data_cmp
     mov r9, [rbp - FI_S3]
     mov r8, [rbp - FI_S2]
     mov rcx, [rbp - FI_S1]

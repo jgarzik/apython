@@ -1746,8 +1746,8 @@ DEF_FUNC_LOCAL itertools_zip_longest_new, IN_FRAME
     mov rdi, [rax]
     add rdi, PyStrObject.data
     CSTRING rsi, "fillvalue"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jnz .refuse
     dec r13

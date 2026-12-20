@@ -13,7 +13,7 @@
 
 extern ap_malloc
 extern ap_free
-extern ap_strcmp
+extern str_data_cmp
 extern snprintf
 extern obj_decref
 extern obj_call_n
@@ -102,7 +102,7 @@ DEF_FUNC_LOCAL tloc_is_dict_key, 8 ; + 1 push = 16, 16-aligned
     jne .slow
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rel tloc_s_dunder_dict]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     setz al
     movzx eax, al

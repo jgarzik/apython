@@ -67,7 +67,7 @@ DEF_FUNC gc_mod_collect, GMCF_FRAME
     sub rsp, 8
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "generation"
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop rdi
     test eax, eax
@@ -338,8 +338,8 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     push rsi
     lea rdi, [rcx + PyStrObject.data]
     CSTRING rsi, "generation"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     pop rsi
     pop rdi
     test eax, eax

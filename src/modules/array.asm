@@ -2931,15 +2931,15 @@ DEF_FUNC array_getattr, AGA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "typecode"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .aga_typecode
 
     mov rsi, [rbp - AGA_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "itemsize"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .aga_itemsize
 

@@ -15,7 +15,7 @@
 %include "eventloop.inc"
 
 extern dict_set_str
-extern ap_strcmp
+extern str_data_cmp
 extern obj_is_true
 extern task_type
 extern ap_malloc
@@ -705,7 +705,7 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     mov [rbp - AGF_S3], r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "return_exceptions"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax               ; the verdict, before the pops overwrite rax
     mov r9, [rbp - AGF_S3]
     mov rdx, [rbp - AGF_S2]

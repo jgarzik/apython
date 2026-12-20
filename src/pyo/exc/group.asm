@@ -21,7 +21,7 @@ extern gc_dealloc
 extern gc_track
 extern exc_traverse
 extern exc_clear_gc
-extern ap_strcmp
+extern str_data_cmp
 extern exc_BaseException_type
 extern exc_Exception_type
 extern exc_getattr
@@ -680,14 +680,14 @@ DEF_FUNC_LOCAL eg_setattr, EST2_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "message"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .egs_readonly
 
     mov rdi, [rbp - EST2_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "exceptions"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .egs_readonly
 
@@ -719,14 +719,14 @@ DEF_FUNC eg_getattr
     ; Check "message"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "message"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_message
 
     ; Check "exceptions"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "exceptions"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_exceptions
 

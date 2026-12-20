@@ -279,6 +279,10 @@ mov qword [rsi + Token.len], 0  ; wrong, lint error
 Declare every field at its real width. Never widen a field to `resq` to quiet
 lint.
 
+A `str` may hold a NUL, so compare its data with a C string through
+`str_data_cmp` (the `str`'s data in `rdi`) or `cstr_data_cmp` (in `rsi`).
+`ap_strcmp` takes `"name\0x"` for `"name"`; it is for two C strings.
+
 ### Headers
 
 ```nasm

@@ -160,8 +160,8 @@ DEF_FUNC cg_e_call, CC2_FRAME
     push rax
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__debug__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     pop rax
     pop rdx

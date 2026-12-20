@@ -9,7 +9,7 @@
 %include "object.inc"
 %include "clinic.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern exc_TypeError_type
 extern exc_format
 
@@ -233,7 +233,7 @@ DEF_FUNC_LOCAL cb_find, CBF_FRAME
     mov rdi, [rax + r14*8]
     lea rdi, [rdi + PyStrObject.data]
     mov rsi, [rbp - CBF_NAME]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .found
     inc r14
@@ -266,7 +266,7 @@ DEF_FUNC_LOCAL cb_known, CBK_FRAME
     js .no
     mov rdi, [rbp - CBK_NAME]
     mov rsi, [rbx + ClinicSpec.names + r14*8]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .loop
     mov eax, 1

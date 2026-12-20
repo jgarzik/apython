@@ -1428,8 +1428,8 @@ DEF_FUNC_LOCAL cg_e_name, CE_FRAME
     push rax                            ; 16-byte aligned
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__debug__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     pop rax
     pop rdx

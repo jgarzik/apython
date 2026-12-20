@@ -205,15 +205,15 @@ DEF_FUNC_LOCAL bool_getattr
     ; Compare name against "real"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "real"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .real
 
     ; Compare name against "imag"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .imag
 
@@ -223,13 +223,13 @@ DEF_FUNC_LOCAL bool_getattr
     ; neither name lives in one.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "numerator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .real                    ; True.numerator is 1, as True.real is
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "denominator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .denominator
 

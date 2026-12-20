@@ -39,7 +39,7 @@ extern type_type
 extern list_type
 extern tuple_type
 extern bytes_type
-extern ap_strcmp
+extern str_data_cmp
 extern object_type
 
 ; New builtin function implementations (in builtins_extra.asm)
@@ -458,7 +458,7 @@ DEF_FUNC_LOCAL bc_slot_is_dict_name
     lea rsi, [rdi + PyStrObject.data]
     CSTRING rdi, "__dict__"
     xchg rdi, rsi
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bsidn_no
     mov eax, 1
@@ -477,7 +477,7 @@ DEF_FUNC_LOCAL bc_slot_is_weakref_name
     lea rsi, [rdi + PyStrObject.data]
     CSTRING rdi, "__weakref__"
     xchg rdi, rsi
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bsiwn_no
     mov eax, 1

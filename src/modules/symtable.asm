@@ -18,7 +18,7 @@
 extern _bytes_decode_impl
 extern ap_free
 extern ap_malloc
-extern ap_strcmp
+extern str_data_cmp
 extern ast_at
 extern ast_obj_at
 extern builtin_func_new_checked
@@ -226,49 +226,49 @@ DEF_FUNC_LOCAL ste_getattr, STG_FRAME
 
     mov rdi, rax
     CSTRING rsi, "id"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_id
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_name
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "symbols"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_symbols
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "varnames"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_varnames
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "children"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_children
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "type"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_type
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_lineno
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "nested"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_nested
 
@@ -1037,17 +1037,17 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     lea rbx, [rdi + PyStrObject.data]
     mov rdi, rbx
     CSTRING rsi, "exec"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mode_exec
     mov rdi, rbx
     CSTRING rsi, "eval"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mode_eval
     mov rdi, rbx
     CSTRING rsi, "single"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mode_single
     jmp .bad_mode_val

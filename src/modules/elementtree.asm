@@ -13,7 +13,7 @@
 
 extern add_method_to_dict_checked
 extern dict_add_new
-extern ap_strcmp
+extern str_data_cmp
 extern snprintf
 extern bool_false
 extern bool_true
@@ -513,7 +513,7 @@ DEF_FUNC_LOCAL et_merge_attrib, EMA_FRAME
     mov r9, [r8 + rcx*8]
     lea rdi, [r9 + PyStrObject.data]
     lea rsi, [rel et_a_attrib]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .found_akw
     inc qword [rbp - EMA_IDX]
