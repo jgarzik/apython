@@ -1557,6 +1557,105 @@ DEF_FUNC cg_has_annotation, HA_FRAME
     ret
 END_FUNC cg_has_annotation
 
+;; cg_eval_drop(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; The expression's value, dropped.
+DEF_FUNC_LOCAL cg_eval_drop
+    push rbx
+    push r12
+    mov r12, rsi
+    mov rsi, rdx
+    push rdi
+    push rdx
+    call ast_at
+    mov ebx, [rax + AstNode.lineno]
+    pop rdx
+    pop rdi
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .fail
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, rbx
+    call cg_emit
+    mov eax, 1
+.fail:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_eval_drop
+
+;; cg_probe_index(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; What is between the brackets of a target that nothing is stored into: each
+;; bound of a slice and each element of a tuple evaluated, and dropped.
+CPI_NODE  equ 8
+CPI_I     equ 16
+CPI_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL cg_probe_index, CPI_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - CPI_NODE], rdx
+    mov qword [rbp - CPI_I], 0
+    mov rsi, rdx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_SLICE
+    je .bound
+    cmp ecx, AST_TUPLE
+    je .element
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CPI_NODE]
+    call cg_eval_drop
+    jmp .ret
+.bound:
+    mov rdi, rbx
+    mov rsi, [rbp - CPI_NODE]
+    call ast_at
+    mov rcx, [rbp - CPI_I]
+    cmp rcx, 3
+    jae .ok
+    inc qword [rbp - CPI_I]
+    mov edx, [rax + AstNode.a + rcx*4]
+    test edx, edx
+    jz .bound
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_eval_drop
+    test eax, eax
+    jnz .bound
+    jmp .ret
+.element:
+    mov rdi, rbx
+    mov rsi, [rbp - CPI_NODE]
+    call ast_at
+    mov rdx, [rbp - CPI_I]
+    cmp edx, [rax + AstNode.nchild]
+    jae .ok
+    inc qword [rbp - CPI_I]
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_child
+    mov edx, eax
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_probe_index
+    test eax, eax
+    jnz .element
+    jmp .ret
+.ok:
+    mov eax, 1
+.ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_probe_index
+
 ;; cg_s_annassign(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
 ;; `x: T` and `x: T = v`
 ;;
@@ -1600,7 +1699,41 @@ DEF_FUNC_LOCAL cg_s_annassign, CST_FRAME
     call cg_store
     test eax, eax
     jz .fail
+    jmp .target_done
 .no_value:
+    ; A target that is not a name is still looked at, in any kind of block:
+    ; `a[f()]: int` calls f, and `a.b: int` needs a.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    mov edx, [rax + AstNode.b]
+    mov [rbp - CST_SPILL], rdx
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    cmp ecx, AST_ATTRIBUTE
+    je .probe_object
+    cmp ecx, AST_SUBSCRIPT
+    jne .target_done
+    call cg_eval_drop
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_SPILL]
+    call cg_probe_index
+    test eax, eax
+    jz .fail
+    jmp .target_done
+.probe_object:
+    call cg_eval_drop
+    test eax, eax
+    jz .fail
+.target_done:
 
     ; Only a module or class body evaluates the annotation.
     mov rdi, rbx
