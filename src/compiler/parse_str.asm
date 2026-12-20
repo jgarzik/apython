@@ -414,6 +414,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rdi, r13
     mov rsi, r12
     sub rsi, r13
+    jz .named_malformed                 ; "\N{}", and the '}' is not part of it
     inc r12
     mov [rbp - PSE_P], r12
     call uniname_lookup

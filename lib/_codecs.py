@@ -1203,6 +1203,9 @@ def unicode_escape_decode(data, errors=None, final=True):
                     return ("".join(out), esc_start)
                 i = fail(esc_start, n, "malformed \\N character escape")
                 continue
+            if end == i + 1:
+                i = fail(esc_start, end, "malformed \\N character escape")
+                continue
             import unicodedata
             try:
                 name_str = b[i + 1:end].decode("ascii")

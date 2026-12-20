@@ -641,7 +641,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     ; Need 4 hex digits at rbx..rbx+3
     lea rax, [rbx + 4]
     cmp rax, r12
-    ja .bad_u4
+    jae .bad_u4
     mov rdi, rbx
     call js_parse_hex4
     test eax, eax
@@ -655,7 +655,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     ja .emit_cp
     lea rcx, [rbx + 6]
     cmp rcx, r12
-    ja .emit_cp
+    jae .emit_cp
     cmp byte [rbx], '\'
     jne .emit_cp
     cmp byte [rbx + 1], 'u'
@@ -687,7 +687,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     jmp .slow_loop
 
 .bad_u4:
-    lea rsi, [rbx - 2]
+    lea rsi, [rbx - 1]          ; CPython points at the 'u'
     sub rsi, [rbp - SSR_BASE]
     mov rdi, [rbp - SSR_DOC]
     call str_byte_to_cp

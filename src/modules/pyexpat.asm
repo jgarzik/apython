@@ -1492,6 +1492,11 @@ DEF_FUNC_LOCAL px_parse, PP_FRAME
     mov rdi, [rbp - PP_ARGS]
     mov rdi, [rdi + 8]
 .is_str:
+    extern str_check_utf8
+    call str_check_utf8
+    ERR_M1 .bad_text
+    mov rdi, [rbp - PP_ARGS]
+    mov rdi, [rdi + 8]
     mov rax, [rdi + PyStrObject.ob_size]    ; BYTES, not code points
     mov [rbp - PP_LEN], rax
     lea rax, [rdi + PyStrObject.data]
@@ -1568,6 +1573,11 @@ DEF_FUNC_LOCAL px_parse, PP_FRAME
 .reentrant:
     extern exc_RuntimeError_type
     FAIL exc_RuntimeError_type, "cannot parse the same parser from a callback", .pending
+.bad_text:
+    mov rsp, [rbp - PP_SAVED]
+    xor eax, eax
+    leave
+    ret
 .bad_data:
     mov rsp, [rbp - PP_SAVED]
     lea rdi, [rel exc_TypeError_type]

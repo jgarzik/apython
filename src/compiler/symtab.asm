@@ -896,11 +896,42 @@ DEF_FUNC sym_visit, SV_FRAME
     pop rdx
     test eax, eax
     jz .fail
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    pop rdx
+    pop rdx
+    test eax, DEF_PARAM
+    jnz .dup_param_err
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_PARAM | DEF_LOCAL
     call sym_add
     jmp .ok
+.dup_param_err:
+    ; Named as it was written, not as the class mangles it.
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_rawname_at
+    test eax, eax
+    jz .dup_param_named
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov [rsp], rax
+.dup_param_named:
+    pop rdx
+    pop rcx
+    CSTRING rax, "duplicate argument '"
+    CSTRING rcx, "' in function definition"
+    jmp .decl_fmt_err
 
 ;; `except E as e:` binds e in this block, exactly as an assignment would --
 ;; and it is a local in a function, not a global.  Nothing else visits the

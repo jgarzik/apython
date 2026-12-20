@@ -2717,6 +2717,12 @@ DEF_FUNC_LOCAL xp_feed_bytes, XFB_FRAME
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .try_bytes
+    mov [rbp - XFB_PTR], rsi
+    mov rdi, rsi
+    extern str_check_utf8
+    call str_check_utf8
+    ERR_M1 .fail
+    mov rsi, [rbp - XFB_PTR]
     ; Unicode str is stored as UTF-8 in PyStrObject.data: override any
     ; encoding="..." declaration in the XML prolog with UTF-8.
     lea rax, [rsi + PyStrObject.data]

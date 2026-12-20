@@ -21,8 +21,6 @@ extern ast_park_typecomment
 extern ast_claim_typecomment
 extern ast_child
 
-extern comp_msg_start
-extern comp_msg_cstr
 extern comp_error
 extern comp_error_span
 extern exc_SyntaxError_type
@@ -75,7 +73,6 @@ PP_DEFLT    equ 96        ; have we passed a parameter with a default?
 PP_BAD      equ 104       ; the parameter an error is about
 PP_STAR_POS equ 112       ; packed TOK_POS of bare '*' for error span
 PP_TMP      equ 120       ; a temporary held across a call
-PP_MSG      equ 128       ; the duplicate-argument message buffer
 PP_FRAME    equ 136       ; + 1 push = 144, 16-aligned
 DEF_FUNC par_params, PP_FRAME
     push rbx
@@ -128,14 +125,6 @@ DEF_FUNC par_params, PP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PP_BAD], rax
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - PP_MARK]
-    mov rcx, [rbp - PP_VARARG]
-    mov r8, [rbp - PP_VARKW]
-    call pp_duplicate
-    test rax, rax
-    jnz .dup_param
     mov rsi, [rbp - PP_BAD]
     mov rdi, rbx
     call ast_push
@@ -162,26 +151,6 @@ DEF_FUNC par_params, PP_FRAME
 .counted:
     inc qword [rbp - PP_NPOS]
     jmp .comma
-
-.dup_param:
-    ; "duplicate argument 'a' in function definition", blamed at the repeat.
-    ; rax is the name pp_duplicate found, a str in the object arena.
-    mov [rbp - PP_TMP], rax
-    call comp_msg_start
-    mov [rbp - PP_MSG], rax     ; the buffer, which becomes the message
-    mov rdi, rax
-    CSTRING rsi, "duplicate argument '"
-    call comp_msg_cstr
-    mov rdi, rax
-    mov rsi, [rbp - PP_TMP]
-    add rsi, PyStrObject.data
-    call comp_msg_cstr
-    mov rdi, rax
-    CSTRING rsi, "' in function definition"
-    call comp_msg_cstr
-    mov rdx, [rbp - PP_MSG]     ; the message
-    mov dword [rbx + Comp.post_parse], COMP_SYMTAB  ; which CPython leaves it to
-    jmp .param_error_prev
 
 .posonly_marker:
     cmp dword [rbx + Comp.feature_ver], 8
@@ -246,14 +215,6 @@ DEF_FUNC par_params, PP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PP_BAD], rax
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - PP_MARK]
-    xor ecx, ecx
-    mov r8, [rbp - PP_VARKW]
-    call pp_duplicate
-    test rax, rax
-    jnz .dup_param
     mov rcx, [rbp - PP_BAD]
     mov [rbp - PP_VARARG], rcx
     jmp .comma
@@ -275,14 +236,6 @@ DEF_FUNC par_params, PP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PP_BAD], rax
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - PP_MARK]
-    mov rcx, [rbp - PP_VARARG]
-    xor r8d, r8d
-    call pp_duplicate
-    test rax, rax
-    jnz .dup_param
     mov rcx, [rbp - PP_BAD]
     mov [rbp - PP_VARKW], rcx
 
@@ -421,114 +374,6 @@ DEF_FUNC par_params, PP_FRAME
 END_FUNC par_params
 
 ;; ============================================================================
-;; pp_duplicate(rdi = Comp*, rsi = a new AST_ARG node, rdx = the pending-stack
-;;              mark, rcx = the *args node or 0, r8 = the **kwargs node or 0)
-;;   -> rax = the name str it repeats, or 0
-;;
-;; `def f(a, a)` is a SyntaxError, and every name in the list counts -- the
-;; starred ones included, so `def f(a, *a)` is one too.  The comparison is on
-;; the characters: the object arena holds a str per occurrence rather than one
-;; per distinct name, so two `a`s are two objects.
-;; ============================================================================
-PD_COMP   equ 8
-PD_NAME   equ 16
-PD_MARK   equ 24
-PD_VARARG equ 32
-PD_VARKW  equ 40
-PD_I      equ 48
-PD_FRAME  equ 48            ; + 2 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL pp_duplicate, PD_FRAME
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov [rbp - PD_COMP], rdi
-    mov [rbp - PD_MARK], rdx
-    mov [rbp - PD_VARARG], rcx
-    mov [rbp - PD_VARKW], r8
-
-    mov rdi, rbx
-    call ast_at
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    call ast_obj_at
-    mov r12, rax                        ; the new parameter's name
-    mov [rbp - PD_NAME], rax
-
-    mov rcx, [rbp - PD_VARARG]
-    test rcx, rcx
-    jz .pd_no_vararg
-    mov rsi, rcx
-    call .pd_name_of
-    call .pd_same
-    test eax, eax
-    jnz .pd_found
-.pd_no_vararg:
-    mov rcx, [rbp - PD_VARKW]
-    test rcx, rcx
-    jz .pd_no_varkw
-    mov rsi, rcx
-    call .pd_name_of
-    call .pd_same
-    test eax, eax
-    jnz .pd_found
-.pd_no_varkw:
-    mov rax, [rbp - PD_MARK]
-    mov [rbp - PD_I], rax
-.pd_loop:
-    mov rdi, [rbp - PD_COMP]
-    mov rcx, [rbp - PD_I]
-    cmp rcx, [rdi + Comp.pending + Buf.len]
-    jge .pd_none
-    mov rax, [rdi + Comp.pending + Buf.data]
-    mov esi, [rax + rcx*4]
-    call .pd_name_of
-    call .pd_same
-    test eax, eax
-    jnz .pd_found
-    inc qword [rbp - PD_I]
-    jmp .pd_loop
-
-.pd_found:
-    mov rax, [rbp - PD_NAME]
-    pop r12
-    pop rbx
-    leave
-    ret
-.pd_none:
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-; Local: is the str in rax the same NAME as the one in r12?  The arena holds
-; one object per occurrence, not one per distinct name, so this compares the
-; characters.
-.pd_same:
-    test rax, rax
-    jz .pd_same_no
-    lea rdi, [rax + PyStrObject.data]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jnz .pd_same_no
-    mov eax, 1
-    ret
-.pd_same_no:
-    xor eax, eax
-    ret
-
-; Local: the name object of the AST_ARG node whose index is in esi.
-.pd_name_of:
-    mov rdi, [rbp - PD_COMP]
-    call ast_at
-    mov esi, [rax + AstNode.a]
-    mov rdi, [rbp - PD_COMP]
-    call ast_obj_at
-    ret
-END_FUNC pp_duplicate
-
-;; ============================================================================
 ;; par_one_param(Comp *c) -> rax = an AST_ARG node, 0 on error
 ;;   .a = the name, .b = its annotation node, .c = its default expression
 ;; ============================================================================
@@ -575,12 +420,12 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     ; take a leading `*`, so the star is consumed here and the expression
     ; wrapped, exactly as CPython's star_annotation rule has it.
     xor r13d, r13d
-    test r12, 2
-    jz .ann_expr
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_STAR
     jne .ann_expr
+    test r12, 2
+    jz .ann_bad_star
     mov rdi, rbx
     call par_peek
     TOK_POS rax
@@ -662,6 +507,10 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     pop rbx
     leave
     ret
+.ann_bad_star:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop r13
@@ -757,7 +606,10 @@ DEF_FUNC ps_def, PDF_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_COLON
+    je .pdf_no_ann
+    cmp eax, TOK_STAR                   ; nor does an expression begin with `*`
     jne .pdf_ann
+.pdf_no_ann:
     mov ecx, [rbp - PDF_ARROW]
     mov r8d, [rbp - PDF_ARROW + 4]
     mov r9d, ecx

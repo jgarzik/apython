@@ -1414,21 +1414,15 @@ END_FUNC fs_span_is_empty
 ;;   -> rax = 1 ok, 0 error
 ;; A format spec is itself an f-string: `f"{x:{width}}"` is legal.  The pieces
 ;; go onto the pending list the caller opened.
-;;
-;; A spec that holds a replacement field ends with a literal piece even when
-;; that piece is empty -- CPython's own parser flushes unconditionally there,
-;; and `f"{a:{w}}"` really does carry a trailing Constant('').
 ;; ============================================================================
 FSP_P     equ 16
 FSP_END   equ 24
 FSP_LINE  equ 32
 FSP_LBASE equ 40
 FSP_PSTART equ 48
-FSP_SAW   equ 56          ; a replacement field has been seen
-FSP_NODE  equ 64
-FSP_FORCE equ 72          ; emit the trailing literal even when it is empty
-FSP_BUF   equ 104
-FSP_FRAME equ 104         ; + 3 pushes = 128
+FSP_NODE  equ 56
+FSP_BUF   equ 88
+FSP_FRAME equ 88          ; + 3 pushes = 112
 DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     push rbx
     push r12
@@ -1439,8 +1433,6 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     mov [rbp - FSP_END], rdx
     mov [rbp - FSP_LINE], rcx
     mov [rbp - FSP_LBASE], r8
-    mov qword [rbp - FSP_SAW], 0
-    mov qword [rbp - FSP_FORCE], 0
     lea rdi, [rbp - FSP_BUF]
     mov esi, 1
     call buf_init
@@ -1505,13 +1497,10 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_push
-    mov qword [rbp - FSP_SAW], 1
     mov rax, [rbp - FSP_P]
     mov [rbp - FSP_PSTART], rax
     jmp .scan
 .flush_last:
-    mov rax, [rbp - FSP_SAW]
-    mov [rbp - FSP_FORCE], rax
     call .flush
     test eax, eax
     jz .fail
@@ -1523,10 +1512,7 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
 .flush:
     sub rsp, 8
     cmp qword [rbp - FSP_BUF + Buf.len], 0
-    jne .flush_emit
-    cmp qword [rbp - FSP_FORCE], 0
     je .flush_none
-.flush_emit:
     mov rdi, [rbp - FSP_BUF + Buf.data]
     mov rsi, [rbp - FSP_BUF + Buf.len]
     call comp_intern

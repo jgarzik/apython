@@ -2013,10 +2013,13 @@ DEF_FUNC_LOCAL ba_a2b_uu_fn, AUU_FRAME
     mov [rbp - AUU_PTR], rax
     mov [rbp - AUU_LEN], rdx
 
+    ; With no length byte CPython reads the NUL that ends the data, which
+    ; says 32.
+    xor r12d, r12d
     test rdx, rdx
-    jz .empty
-
+    jz .have_length
     movzx r12d, byte [rax]
+.have_length:
     sub r12d, 0x20
     and r12d, 0x3f              ; bin_len (0..63)
 
@@ -2093,12 +2096,6 @@ DEF_FUNC_LOCAL ba_a2b_uu_fn, AUU_FRAME
 .trail_ok:
     dec rcx
     jnz .trail_loop
-    jmp .done
-
-.empty:
-    xor edi, edi
-    call bytes_new
-    mov rbx, rax
 .done:
     lea rdi, [rbp - AUU_VIEW]
     call ba_release_buffer
