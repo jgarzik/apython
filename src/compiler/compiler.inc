@@ -404,6 +404,10 @@ struc Buf
 endstruc                ; 32
 BUF_MIN_CAP equ 64
 
+; buf_slot's modes
+BSL_TEXT equ 1                  ; strs, the same when they read the same
+BSL_FIND equ 2                  ; do not append
+
 ;; ===========================================================================
 ;; Arena - bump allocation, released wholesale.  A compilation is a bounded
 ;; episode, so the AST and the symbol table never need individual frees.  The
@@ -735,6 +739,12 @@ struc Comp
                                     ; being checked may match everything
     .psu_line:  resd 1              ; SUITE_FOR header line number
     .post_parse: resd 1             ; COMP_PARSE, then COMP_SYMTAB, COMP_CODEGEN
+    ; Where fs_walk last stood: each piece of an f-string is placed by counting
+    ; lines from where the f-string begins, and the next is usually just ahead.
+    .fs_base:   resq 1              ; the start the count is from, or 0
+    .fs_at:     resq 1
+    .fs_start:  resq 1              ; of the line fs_at is on
+    .fs_lines:  resq 1              ; newlines between fs_base and fs_at
     .const_cache: resq 1            ; constmerge.asm's dict, or 0; owned
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
@@ -799,6 +809,9 @@ struc CompUnit
     .labels:    resb Buf_size   ; int32[]: label id -> instruction index, -1 unbound
     .consts:    resb Buf_size   ; Value[]   (borrowed)
     .names:     resb Buf_size   ; PyStrObject*[] (borrowed)
+    .const_index: resb Buf_size ; u32[]: buf_slot's table over .consts, its .len
+                                ; how many of them it holds
+    .name_index: resb Buf_size  ; the same over .names
     .prefix:    resb Buf_size   ; uint8[]: EXTENDED_ARG words per instruction
     .flags:     resd 1
     .argcount:  resd 1
@@ -940,6 +953,8 @@ struc Scope
     .cellvars:  resb Buf_size
     .freevars:  resb Buf_size
     .localsplus: resb Buf_size  ; varnames ++ new cellvars ++ freevars
+    .var_index: resb Buf_size   ; buf_slot's table over .varnames
+    .lp_index:  resb Buf_size   ; and over .localsplus
     .children:  resb Buf_size   ; u32 scope indices, in source order
     .nlocals:   resd 1          ; == len(varnames)
     .ncells:    resd 1

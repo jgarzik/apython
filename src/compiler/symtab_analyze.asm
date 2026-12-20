@@ -13,6 +13,7 @@ extern ast_at
 extern ast_child
 extern ast_obj_at
 extern buf_push_ptr
+extern buf_slot
 extern comp_msg_start
 extern comp_msg_cstr
 extern comp_intern_cstr
@@ -975,9 +976,9 @@ DEF_FUNC sym_finalize, SF_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_at
-    lea rdi, [rax + Scope.varnames]
+    mov rdi, rax
     mov rsi, [rbp - SF_NAME]
-    call sym_add_unique
+    call sym_add_varname
 .local_next:
     inc qword [rbp - SF_I]
     jmp .local_loop
@@ -1020,7 +1021,7 @@ DEF_FUNC sym_finalize, SF_FRAME
     call sym_at
     lea rdi, [rax + Scope.cellvars]
     mov rsi, [rbp - SF_NAME]
-    call sym_add_unique
+    call buf_push_ptr                   ; a dict's keys differ
     jmp .cell_next
 .add_free:
     mov rdi, rbx
@@ -1028,7 +1029,7 @@ DEF_FUNC sym_finalize, SF_FRAME
     call sym_at
     lea rdi, [rax + Scope.freevars]
     mov rsi, [rbp - SF_NAME]
-    call sym_add_unique
+    call buf_push_ptr                   ; a dict's keys differ
 .cell_next:
     inc qword [rbp - SF_I]
     jmp .cell_loop
@@ -1115,8 +1116,11 @@ DEF_FUNC sym_finalize, SF_FRAME
     mov rdx, [r13 + Scope.cellvars + Buf.data]
     mov rsi, [rdx + rcx*8]
     mov [rbp - SF_IDX], rcx
+    mov rdx, rsi
     lea rdi, [r13 + Scope.localsplus]
-    call sym_add_unique                 ; a cell that is also a parameter stays put
+    lea rsi, [r13 + Scope.lp_index]
+    mov ecx, BSL_TEXT
+    call buf_slot                       ; a cell that is also a parameter stays put
     mov rcx, [rbp - SF_IDX]
     inc rcx
     jmp .lp_cell_loop
@@ -1152,10 +1156,22 @@ DEF_FUNC sym_finalize, SF_FRAME
 END_FUNC sym_finalize
 
 ;; ============================================================================
+;; sym_add_varname(rdi = Scope*, rsi = PyStrObject *name) -> nothing
+;; Append to Scope.varnames unless the name is there.
+;; ============================================================================
+DEF_FUNC_BARE sym_add_varname
+    mov rdx, rsi
+    lea rsi, [rdi + Scope.var_index]
+    lea rdi, [rdi + Scope.varnames]
+    mov ecx, BSL_TEXT
+    jmp buf_slot
+END_FUNC sym_add_varname
+
+;; ============================================================================
 ;; sym_add_unique(rdi=Buf *b, rsi=uint64_t value) -> nothing
 ;; Append unless the buffer already holds an equal string.
 ;; ============================================================================
-DEF_FUNC sym_add_unique, 8
+DEF_FUNC_LOCAL sym_add_unique, 8
     push rbx
     push r12
     push r13
@@ -1234,52 +1250,68 @@ END_FUNC sym_str_cmp
 
 ;; ============================================================================
 ;; sym_sort_names(rdi = Buf *b) -> nothing
-;; In-place insertion sort of a Buf of PyStrObject* pointers by name.
+;; Sort a Buf of PyStrObject* by name, in place: insertion over a shrinking gap
+;; (Shell's sort).  No two are equal, so it need not be stable.
 ;; ============================================================================
 SSN_BUF   equ 8
 SSN_KEY   equ 16
-SSN_FRAME equ 24          ; + 3 pushes = 48, 16-aligned
+SSN_FRAME equ 24          ; + 5 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL sym_sort_names, SSN_FRAME
     push rbx
     push r12
     push r13
+    push r14
+    push r15
     mov [rbp - SSN_BUF], rdi
     mov rbx, [rdi + Buf.len]
-    cmp rbx, 2
-    jb .ssn_done
-    mov r12d, 1                         ; i = 1
+    mov r14d, 1                         ; the gap: 1, 4, 13, ... below n / 3
+.ssn_widen:
+    lea rax, [r14 + r14*2 + 1]
+    lea rcx, [rax + rax*2]
+    cmp rcx, rbx
+    ja .ssn_pass
+    mov r14, rax
+    jmp .ssn_widen
+.ssn_pass:
+    mov r12, r14                        ; i = gap
 .ssn_outer:
     cmp r12, rbx
-    jae .ssn_done
+    jae .ssn_narrow
     mov rax, [rbp - SSN_BUF]
-    mov rcx, [rax + Buf.data]
-    mov rax, [rcx + r12*8]
+    mov r15, [rax + Buf.data]
+    mov rax, [r15 + r12*8]
     mov [rbp - SSN_KEY], rax
     mov r13, r12                        ; j = i
 .ssn_inner:
-    test r13, r13
-    jz .ssn_place
-    mov rax, [rbp - SSN_BUF]
-    mov rcx, [rax + Buf.data]
-    mov rdi, [rcx + r13*8 - 8]
+    sub r13, r14
+    js .ssn_place
+    mov rdi, [r15 + r13*8]
     mov rsi, [rbp - SSN_KEY]
     call sym_str_cmp
     test eax, eax
     jle .ssn_place
-    mov rax, [rbp - SSN_BUF]
-    mov rcx, [rax + Buf.data]
-    mov rdx, [rcx + r13*8 - 8]
-    mov [rcx + r13*8], rdx
-    dec r13
+    mov rdx, [r15 + r13*8]
+    lea rcx, [r13 + r14]
+    mov [r15 + rcx*8], rdx
     jmp .ssn_inner
 .ssn_place:
-    mov rax, [rbp - SSN_BUF]
-    mov rcx, [rax + Buf.data]
+    add r13, r14
     mov rdx, [rbp - SSN_KEY]
-    mov [rcx + r13*8], rdx
+    mov [r15 + r13*8], rdx
     inc r12
     jmp .ssn_outer
+.ssn_narrow:
+    mov rax, r14                        ; (gap - 1) / 3, and 1 is the last
+    dec rax
+    jz .ssn_done
+    xor edx, edx
+    mov ecx, 3
+    div rcx
+    mov r14, rax
+    jmp .ssn_pass
 .ssn_done:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1411,9 +1443,9 @@ DEF_FUNC sym_params_into, SPI_FRAME
     mov rdi, rbx
     call ast_child
     call .name_of
-    lea rdi, [r12 + Scope.varnames]
+    mov rdi, r12
     mov rsi, rax
-    call sym_add_unique
+    call sym_add_varname
     inc qword [rbp - SPI_I]
     jmp .loop
 
@@ -1426,9 +1458,9 @@ DEF_FUNC sym_params_into, SPI_FRAME
     jz .varkw
     mov rax, rcx
     call .name_of
-    lea rdi, [r12 + Scope.varnames]
+    mov rdi, r12
     mov rsi, rax
-    call sym_add_unique
+    call sym_add_varname
 .varkw:
     mov rdi, rbx
     mov rsi, r13
@@ -1438,9 +1470,9 @@ DEF_FUNC sym_params_into, SPI_FRAME
     jz .ok
     mov rax, rcx
     call .name_of
-    lea rdi, [r12 + Scope.varnames]
+    mov rdi, r12
     mov rsi, rax
-    call sym_add_unique
+    call sym_add_varname
 .ok:
     mov eax, 1
     pop r13
@@ -1468,31 +1500,13 @@ END_FUNC sym_params_into
 ;; ============================================================================
 DEF_FUNC sym_lp_index, 8
     push rbx
-    push r12
-    push r13
     mov rbx, rdx
     call sym_at
-    mov r12, rax
-    xor r13d, r13d
-.scan:
-    cmp r13, [r12 + Scope.localsplus + Buf.len]
-    jae .none
-    mov rax, [r12 + Scope.localsplus + Buf.data]
-    mov rdi, [rax + r13*8]
-    mov rsi, rbx
-    call sym_str_eq
-    test eax, eax
-    jnz .found
-    inc r13
-    jmp .scan
-.found:
-    mov eax, r13d
-    jmp .ret
-.none:
-    mov eax, -1
-.ret:
-    pop r13
-    pop r12
+    lea rdi, [rax + Scope.localsplus]
+    lea rsi, [rax + Scope.lp_index]
+    mov rdx, rbx
+    mov ecx, BSL_TEXT | BSL_FIND
+    call buf_slot
     pop rbx
     leave
     ret

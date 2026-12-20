@@ -57,7 +57,8 @@ section .text
 
 ;; ============================================================================
 ;; fs_pos(rdi = the f-string's packed line, rsi = a pointer into the source,
-;;        rdx = where that line begins) -> rax = line | (column << 32)
+;;        rdx = where that line begins, r9 = Comp*)
+;;   -> rax = line | (column << 32)
 ;;
 ;; Every piece of an f-string is at a column of its own, and the token the
 ;; parser has is the whole string.  So the pieces are placed from their source
@@ -77,17 +78,53 @@ DEF_FUNC_BARE_LOCAL fs_pos
 END_FUNC fs_pos
 
 ;; ============================================================================
-;; fs_walk(rsi = a pointer into the string, rdx = where its first line begins)
+;; fs_walk(rsi = a pointer into the string, rdx = where its first line begins,
+;;         r9 = Comp*)
 ;;   -> rcx = rsi, rsi = how many newlines are behind it, rdx = the start of
 ;;      the line it is on
 ;;
 ;; A triple-quoted f-string spans lines, and every piece of it is on the line
-;; its own newlines put it on.  Both halves of a position need the same walk.
+;; its own newlines put it on.  Both halves of a position need the same walk,
+;; which goes on from where the last one ended: from the beginning each time,
+;; an f-string of n fields takes n*n steps.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL fs_walk
     mov rcx, rsi
-    mov rsi, rdx                ; scan cursor
     xor eax, eax                ; newlines seen
+    cmp rcx, rdx
+    jbe .fw_ret
+    mov rsi, rdx                ; scan cursor
+    cmp rdx, [r9 + Comp.fs_base]
+    jne .fw_forward
+    mov eax, [r9 + Comp.fs_lines]
+    mov rsi, [r9 + Comp.fs_at]
+    mov r10, rdx
+    mov rdx, [r9 + Comp.fs_start]
+    cmp rcx, rsi
+    jae .fw_loop
+    cmp rcx, rdx
+    jae .fw_ret                 ; behind it, and on the same line
+.fw_back:                       ; on an earlier line: take back the newlines
+    dec rsi
+    cmp byte [rsi], 10
+    jne .fw_back_next
+    dec eax
+.fw_back_next:
+    cmp rsi, rcx
+    ja .fw_back
+    mov rdx, rcx
+.fw_line_start:
+    cmp rdx, r10
+    jbe .fw_back_done
+    cmp byte [rdx - 1], 10
+    je .fw_back_done
+    dec rdx
+    jmp .fw_line_start
+.fw_back_done:
+    mov rsi, rcx
+    jmp .fw_loop
+.fw_forward:
+    mov [r9 + Comp.fs_base], rdx
 .fw_loop:
     cmp rsi, rcx
     jae .fw_done
@@ -99,6 +136,10 @@ DEF_FUNC_BARE_LOCAL fs_walk
     inc rsi
     jmp .fw_loop
 .fw_done:
+    mov [r9 + Comp.fs_at], rcx
+    mov [r9 + Comp.fs_start], rdx
+    mov [r9 + Comp.fs_lines], rax
+.fw_ret:
     mov esi, eax
     ret
 END_FUNC fs_walk
@@ -117,6 +158,7 @@ DEF_FUNC_LOCAL fs_end
     mov r12d, edx
     mov rsi, rcx
     mov rdx, r8
+    mov r9, rdi
     call fs_walk                ; rsi = line delta, rdx = the line's start
     add r12d, esi
     mov rbx, rcx
@@ -150,6 +192,7 @@ DEF_FUNC_LOCAL fs_warn_brace, FWB_FRAME
     mov [rbp - FWB_AT], rsi
     mov rdi, rdx
     mov rdx, rcx
+    mov r9, rbx
     call fs_pos
     mov edx, eax                        ; lineno
     mov rax, [rbp - FWB_AT]
@@ -403,6 +446,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov rdi, [rbp - FS2_LINE]
     mov rsi, [rbp - FS2_PSTART]
     mov rdx, [rbp - FS2_LBASE]
+    mov r9, rbx
     call fs_pos
     mov rcx, rax
     mov r8, [rbp - FS2_NODE]
@@ -1052,6 +1096,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
 .parse_expr_span:
     mov rsi, [rbp - FF_ESTART]
     mov rdx, [rbp - FF_LBASE]
+    mov r9, rbx
     call fs_walk                        ; rsi = line delta, rdx = expr line start
     mov ecx, [rbp - FF_LINE]
     add ecx, esi                        ; exact line number at FF_ESTART
@@ -1143,6 +1188,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov rdi, [rbp - FF_LINE]
     mov rsi, [rbp - FF_ESTART]
     mov rdx, [rbp - FF_LBASE]
+    mov r9, rbx
     call fs_pos
     mov rdi, rbx
     mov esi, AST_TUPLE
@@ -1208,6 +1254,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     jb .unterminated
     mov rsi, [rbp - FF_STOP]
     mov rdx, [rbp - FF_LBASE]
+    mov r9, rbx
     call fs_walk                        ; rsi = lines down, rdx = its beginning
     cmp qword [rbp - FF_UNTERM], 4
     je .spec_cut_off
@@ -1372,6 +1419,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov rsi, [rbp - FF_SSTART]
     dec rsi                             ; the spec begins at its ':'
     mov rdx, [rbp - FF_LBASE]
+    mov r9, rbx
     call fs_pos
     mov rdi, rbx
     mov esi, AST_JOINEDSTR
@@ -1392,6 +1440,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov rdi, [rbp - FF_LINE]
     mov rsi, [rbp - FF_FSTART]
     mov rdx, [rbp - FF_LBASE]
+    mov r9, rbx
     call fs_pos
     mov rcx, rax
     mov rdi, rbx
@@ -1692,6 +1741,7 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     mov rdi, [rbp - FSP_LINE]
     mov rsi, [rbp - FSP_PSTART]
     mov rdx, [rbp - FSP_LBASE]
+    mov r9, rbx
     call fs_pos
     mov rcx, rax
     mov r8, [rbp - FSP_NODE]
@@ -1807,6 +1857,7 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     mov rdi, [rbp - FD_LINE]
     mov rsi, [rbp - FD_START]
     mov rdx, [rbp - FD_LBASE]
+    mov r9, rbx
     call fs_pos
     mov rcx, rax
     mov r8, [rbp - FD_NODE]

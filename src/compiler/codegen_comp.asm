@@ -44,7 +44,7 @@ extern comp_error_node
 extern sym_scope_of
 extern sym_flags_of
 extern sym_is_function_like
-extern sym_add_unique
+extern sym_add_varname
 extern sym_str_eq
 extern sym_dict_key_at
 extern sym_finalize
@@ -1640,9 +1640,9 @@ DEF_FUNC sym_collect_inlined_vars, SCIV_FRAME
     test eax, eax
     jnz .w_pop_next
     mov rax, [rsp]
-    lea rdi, [rax + Scope.varnames]
+    mov rdi, rax
     mov rsi, [rbp - SCIV_NAME]
-    call sym_add_unique
+    call sym_add_varname
 .w_pop_next:
     pop rax
     pop rax

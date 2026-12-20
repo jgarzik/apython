@@ -141,6 +141,12 @@ DEF_FUNC sym_new, SN_FRAME
     lea rdi, [r12 + Scope.localsplus]
     mov esi, 8
     call buf_init
+    lea rdi, [r12 + Scope.var_index]
+    mov esi, 4
+    call buf_init
+    lea rdi, [r12 + Scope.lp_index]
+    mov esi, 4
+    call buf_init
     lea rdi, [r12 + Scope.children]
     mov esi, 4
     call buf_init
@@ -237,6 +243,12 @@ DEF_FUNC sym_free_all, 8        ; + 3 pushes = 32, 16-aligned
     call buf_free
     mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.localsplus]
+    call buf_free
+    mov rax, [rbp - SFA_SCOPE]
+    lea rdi, [rax + Scope.var_index]
+    call buf_free
+    mov rax, [rbp - SFA_SCOPE]
+    lea rdi, [rax + Scope.lp_index]
     call buf_free
     mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.children]

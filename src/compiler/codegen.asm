@@ -22,6 +22,7 @@ extern comp_keep
 extern ast_child
 extern ast_obj_at
 extern buf_free
+extern buf_slot
 extern buf_init
 extern buf_push_u32
 extern buf_reserve
@@ -261,6 +262,12 @@ DEF_FUNC cg_unit_init, CU_FRAME
     lea rdi, [rbx + CompUnit.names]
     mov esi, 8
     call buf_init
+    lea rdi, [rbx + CompUnit.const_index]
+    mov esi, 4
+    call buf_init
+    lea rdi, [rbx + CompUnit.name_index]
+    mov esi, 4
+    call buf_init
     lea rdi, [rbx + CompUnit.prefix]
     mov esi, 1
     call buf_init
@@ -310,7 +317,11 @@ DEF_FUNC cg_unit_free, 8
     call buf_free
     lea rdi, [rbx + CompUnit.names]
     call buf_free
+    lea rdi, [rbx + CompUnit.name_index]
+    call buf_free
     lea rdi, [rbx + CompUnit.consts]
+    call buf_free
+    lea rdi, [rbx + CompUnit.const_index]
     call buf_free
     lea rdi, [rbx + CompUnit.labels]
     call buf_free
@@ -413,24 +424,11 @@ DEF_FUNC cg_const, 8            ; + 1 push = 16, 16-aligned
     mov rdi, [rbx + CompUnit.comp]
     extern comp_merge_const
     call comp_merge_const
-    mov rcx, [rbx + CompUnit.consts + Buf.len]
-    mov rdx, [rbx + CompUnit.consts + Buf.data]
-    xor edi, edi
-.scan:
-    cmp rdi, rcx
-    jae .append
-    cmp [rdx + rdi*8], rax
-    je .found
-    inc rdi
-    jmp .scan
-.append:
     lea rdi, [rbx + CompUnit.consts]
-    mov rsi, rax
-    call buf_push_ptr_local
-    mov rdi, [rbx + CompUnit.consts + Buf.len]
-    dec rdi
-.found:
-    mov rax, rdi
+    lea rsi, [rbx + CompUnit.const_index]
+    mov rdx, rax
+    xor ecx, ecx
+    call buf_slot
     pop rbx
     leave
     ret
@@ -443,49 +441,12 @@ END_FUNC cg_const
 ;; interned into a fresh object at each occurrence, and without this co_names
 ;; would grow one entry per mention.
 ;; ============================================================================
-CN_STR   equ 16
-CN_I     equ 24
-CN_FRAME equ 24          ; + 3 pushes = 48
-DEF_FUNC cg_name, CN_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov [rbp - CN_STR], rsi
-    mov r12, [rbx + CompUnit.names + Buf.len]
-    xor r13d, r13d
-.scan:
-    cmp r13, r12
-    jae .append
-    mov rax, [rbx + CompUnit.names + Buf.data]
-    mov rdi, [rax + r13*8]
-    mov rsi, [rbp - CN_STR]
-    mov rdx, [rdi + PyStrObject.ob_size]
-    cmp rdx, [rsi + PyStrObject.ob_size]
-    jne .next
-    lea rdi, [rdi + PyStrObject.data]
-    lea rsi, [rsi + PyStrObject.data]
-    mov [rbp - CN_I], r13
-    call ap_memcmp
-    mov r13, [rbp - CN_I]
-    test eax, eax
-    jz .found
-.next:
-    inc r13
-    jmp .scan
-.append:
-    lea rdi, [rbx + CompUnit.names]
-    mov rsi, [rbp - CN_STR]
-    call buf_push_ptr_local
-    mov r13, [rbx + CompUnit.names + Buf.len]
-    dec r13
-.found:
-    mov rax, r13
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+DEF_FUNC_BARE cg_name
+    mov rdx, rsi
+    lea rsi, [rdi + CompUnit.name_index]
+    lea rdi, [rdi + CompUnit.names]
+    mov ecx, BSL_TEXT
+    jmp buf_slot
 END_FUNC cg_name
 
 ;; ============================================================================

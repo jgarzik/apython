@@ -1815,7 +1815,7 @@ END_FUNC asm_ncells
 ;;
 ;; A STRING compare, not a pointer one: the object arena holds a str per
 ;; occurrence rather than one per distinct name, so the same identifier can be
-;; two objects -- which is why sym_add_unique compares text too.
+;; two objects -- which is why buf_slot can compare text too.
 ;; ============================================================================
 AIC_NAME  equ 8
 AIC_FRAME equ 32            ; + 2 pushes = 56: rsp is 16-aligned at the call
