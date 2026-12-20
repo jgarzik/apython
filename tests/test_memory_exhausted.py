@@ -102,7 +102,12 @@ def mode_thread():
 def mode_large():
     # nearly all of it in one piece, after it was started without a limit
     limit(1200)
-    print(len(bytes(900 * MIB)), len(bytearray(900 * MIB)))
+    class Index:
+        def __index__(self):
+            return 900 * MIB
+
+    for n in 900 * MIB, Index():
+        print(len(bytes(n)), len(bytearray(n)))
     print(churn())
 
 

@@ -175,3 +175,20 @@ for t in (type(functools.lru_cache(len)), type(iter(collections.deque())),
     except TypeError as e:
         print(e)
     print(hex(t.__flags__ & ~0x8b0818))     # less the layout and cache bits
+
+# bytes(n) and bytearray(n), where n is an int or has an __index__
+class Index:
+    def __init__(self, n):
+        self.n = n
+
+    def __index__(self):
+        return self.n
+
+
+for make in bytes, bytearray, type("B", (bytes,), {}), type("A", (bytearray,), {}):
+    for n in 0, 1, 5, -1, 1 << 63, (1 << 63) - 1, (1 << 63) - 34:
+        for arg in n, Index(n):
+            try:
+                print(make.__name__, make(arg) == b"\0" * n)
+            except (ValueError, OverflowError, MemoryError) as e:
+                print(make.__name__, type(e).__name__, e)

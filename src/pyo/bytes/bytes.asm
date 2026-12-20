@@ -2007,7 +2007,9 @@ END_FUNC bls_item_byte
 ;; byteslike_source(rdi=args, rsi=nargs, rdx..r9=msgs) -> rax = buf or 0, rdx = len
 ;; Fails: 0?
 ;; (0, 0) alone is "empty"; with an exception pending it is a refusal, and the
-;; temporary list and the buffer have already gone back.
+;; temporary list and the buffer have already gone back.  (0, n) is n zero
+;; bytes, for a count: the caller zeroes its own object, so there is never need
+;; of room for them twice.
 ;; Passing rsi = -1 selects iterable/buffer-only mode for a single Value at
 ;; [rdi] (used by bytearray.extend and bytearray slice assignment), skipping
 ;; the constructor's int/bool/__index__ count and str-encoding branches.
@@ -2033,6 +2035,7 @@ BLS_SAVE  equ 96            ; a scratch value held across one call
 BLS_HINT  equ 104           ; which of the callers that ask its length, or 0
 BLS_FRAME equ 112           ; + 2 pushes = 128, 16-aligned
 BLS_HINT_BYTES equ 2
+BLS_BYTES_MAX equ 0x7fffffffffffffff - 33     ; less CPython's bytes header
 DEF_FUNC byteslike_source, BLS_FRAME
     push rbx
     push r12
@@ -2173,18 +2176,17 @@ DEF_FUNC byteslike_source, BLS_FRAME
     test rbx, rbx
     js .bls_negative
     jz .bls_empty
-    lea rdi, [rbx*2 + 8]        ; here and in the object made from it
+    cmp dword [rbp - BLS_HINT], BLS_HINT_BYTES
+    jne .bls_count_fits
+    mov rax, BLS_BYTES_MAX
+    cmp rbx, rax
+    jle .bls_count_fits
+    FAIL exc_OverflowError_type, "byte string is too large", .bls_fail
+.bls_count_fits:
+    lea rdi, [rbx + PyBytesObject.data + 8]
     call mem_fits
     ERR_NULL .bls_fail
-    lea rdi, [rbx + 8]
-    call ap_malloc
-    mov r12, rax
-    mov rdi, rax
-    xor esi, esi
-    lea rdx, [rbx + 8]
-    extern ap_memset
-    call ap_memset
-    mov rax, r12
+    xor eax, eax                ; no buffer: the caller zeroes its own object
     mov rdx, rbx
     pop r12
     pop rbx
@@ -2929,33 +2931,6 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     mov rsi, [rbp - BTC_BUF]
     mov rdx, [rbp - BTC_LEN]
 .btc_no_dunder:
-    ; bytes(n): straight into the object, where the road below needs room for
-    ; the bytes twice.
-    cmp rdx, 1
-    jne .btc_source
-    mov rdi, [rsi]
-    V_IS_INT rdi, rcx
-    jb .btc_source
-    V_TO_I64 rdi
-    cmp rdi, 1
-    jle .btc_source                     ; a refusal, or an object that is shared
-    mov rcx, [rbp - BTC_TYPE]
-    IS_TYPE rcx, bytes_type
-    jne .btc_source
-    mov [rbp - BTC_LEN], rdi
-    add rdi, PyBytesObject.data + 1
-    call mem_fits
-    ERR_NULL .btc_propagate
-    mov rdi, [rbp - BTC_LEN]
-    call bytes_new
-    mov rbx, rax
-    lea rdi, [rax + PyBytesObject.data]
-    xor esi, esi
-    mov rdx, [rbp - BTC_LEN]
-    call ap_memset
-    mov rax, rbx
-    jmp .btc_return_bytes
-.btc_source:
     mov rdi, rsi
     mov rsi, rdx
     lea rdx, [rel bytes_range_msg]
@@ -3000,7 +2975,12 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbp - BTC_BUF]
     mov rdx, rcx
+    test rsi, rsi
+    jz .btc_zero_tail
     call ap_memcpy
+    jmp .btc_no_copy
+.btc_zero_tail:
+    call ap_memset              ; rsi = 0
 .btc_no_copy:
     mov rcx, [rbp - BTC_LEN]
     mov qword [rbx + PyBytesObject.data + rcx], 0
@@ -3012,7 +2992,29 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     jmp .btc_release_buf
 .btc_exact:
     mov rdi, [rbp - BTC_BUF]
+    test rdi, rdi
+    jz .btc_exact_zero
     mov rsi, rcx
+    call bytes_from_data
+    mov rbx, rax
+    jmp .btc_release_buf
+.btc_exact_zero:
+    test rcx, rcx
+    jz .btc_exact_empty
+    mov rdi, rcx
+    call bytes_new
+    mov rbx, rax
+    lea rdi, [rax + PyBytesObject.data]
+    xor esi, esi
+    mov rdx, [rbp - BTC_LEN]
+    extern ap_memset
+    call ap_memset
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.btc_exact_empty:
+    xor esi, esi
     call bytes_from_data
     mov rbx, rax
 .btc_release_buf:

@@ -1082,6 +1082,9 @@ DEF_FUNC mem_has, MF_FRAME
 .refuse:
     ; No room for a new mapping.  There may be a free block in libc's heap.
     mov rdi, [rbp - MF_RDI]
+    xor eax, eax
+    test rdi, rdi
+    js .out                     ; more than there can be
     call malloc wrt ..plt
     test rax, rax
     jz .out

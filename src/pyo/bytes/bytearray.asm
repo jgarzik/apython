@@ -331,7 +331,13 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
     mov rdi, [rbx + PyByteArrayObject.ob_bytes]
     mov rsi, [rbp - BIA_BUF]
     mov rdx, rcx
+    test rsi, rsi
+    jz .bia_zero
     call ap_memcpy
+    jmp .bia_no_copy
+.bia_zero:
+    extern ap_memset
+    call ap_memset              ; rsi = 0
 .bia_no_copy:
     mov rdi, [rbp - BIA_BUF]
     test rdi, rdi
@@ -408,32 +414,6 @@ DEF_FUNC bytearray_type_call, BA_FRAME
     mov [rbp - BA_OBJ], rax
     mov rdi, rax
 
-    ; bytearray(n): straight into its buffer, where the road below needs room
-    ; for the bytes twice.
-    cmp qword [rbp - BA_NARGS], 1
-    jne .ba_source
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    jne .ba_source
-    mov rsi, [rbp - BA_ARGS]
-    mov rsi, [rsi]
-    V_IS_INT rsi, rcx
-    jb .ba_source
-    V_TO_I64 rsi
-    test rsi, rsi
-    jle .ba_source
-    call bytearray_resize
-    ERR_NULL .ba_fail
-    mov rax, [rbp - BA_OBJ]
-    mov rdi, [rax + PyByteArrayObject.ob_bytes]
-    mov rdx, [rax + PyByteArrayObject.ob_size]
-    xor esi, esi
-    extern ap_memset
-    call ap_memset
-    mov rax, [rbp - BA_OBJ]
-    leave
-    ret
-
-.ba_source:
     mov rsi, [rbp - BA_ARGS]
     mov rdx, [rbp - BA_NARGS]
     call bytearray_init_from_args       ; err: returns 0 on error, checked below
