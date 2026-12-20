@@ -14,7 +14,7 @@ that catches one and not the other is looking for the second.
 import io
 import posix
 
-TMP = "/tmp/apython_io_tail"
+TMP = "/tmp/apython_io_tail-%d" % posix.getpid()
 
 
 def check(label, fn):

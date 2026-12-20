@@ -49,15 +49,15 @@ for raw in (b"\xc3", b"\xc3\x28", b"\xe2\x82", b"\xe2\x82\xac", b"\xed\xa0\x80",
     check("replace %r" % raw, lambda raw=raw: raw.decode("utf-8", "replace"))
 check("through a file", lambda: (lambda p: [
     open(p, "wb").write(BAD), open(p, encoding="utf-8").read()][1])(
-        "/tmp/apython_wrong_answers"))
+        "/tmp/apython_wrong_answers-%d" % posix.getpid()))
 try:
-    posix.unlink("/tmp/apython_wrong_answers")
+    posix.unlink("/tmp/apython_wrong_answers-%d" % posix.getpid())
 except OSError:
     pass
 
 
 # --- FileIO.truncate(-1) ---
-TMP = "/tmp/apython_wrong_answers2"
+TMP = "/tmp/apython_wrong_answers2-%d" % posix.getpid()
 f = _io.FileIO(TMP, "wb")
 f.write(b"0123456789")
 f.close()

@@ -17,6 +17,7 @@ import concurrent.futures as cf
 import os
 import py_compile
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,8 @@ def main():
                       + (", timed out" if timed_out else ""), flush=True)
     print(f"memcheck: {len(files)} programs, {bad} with errors or timed out"
           + (f"; logs in {logs}" if bad else ""))
+    if not bad and not opts.keep:
+        shutil.rmtree(logs)
     return bad != 0
 
 

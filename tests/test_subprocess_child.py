@@ -105,7 +105,7 @@ print("-- and the errno the child reports is the errno the caller sees")
 import errno
 import os
 
-path = "/tmp/apython-noexec-probe"
+path = "/tmp/apython-noexec-probe-%d" % os.getpid()
 with open(path, "w") as fh:
     fh.write("#!/bin/sh\nexit 0\n")
 os.chmod(path, 0o644)

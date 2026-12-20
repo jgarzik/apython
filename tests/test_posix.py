@@ -281,7 +281,7 @@ print("the other fields are ints:", type(_st.st_mode).__name__,
 
 import posix
 
-_D = "/tmp/apython-symlink-test"
+_D = "/tmp/apython-symlink-test-%d" % posix.getpid()
 for _p in (_D + "/link", _D + "/target"):
     try:
         posix.unlink(_p)
@@ -326,7 +326,7 @@ for label, fn in (
     try:
         fn()
     except OSError as e:
-        print(label, "|", e)
+        print(label, "|", str(e).replace("-%d" % posix.getpid(), ""))
 
 posix.unlink(_D + "/dangling")
 posix.unlink(_D + "/link")

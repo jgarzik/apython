@@ -17,7 +17,7 @@ import io
 import os
 import sys
 
-TMP = "/tmp/apython_test_array_file.bin"
+TMP = "/tmp/apython_test_array_file-%d.bin" % os.getpid()
 
 
 def show(label, fn):

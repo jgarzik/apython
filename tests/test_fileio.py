@@ -11,7 +11,7 @@ handed to something else.
 import posix
 import _io
 
-TMP = "/tmp/apython_fileio_test"
+TMP = "/tmp/apython_fileio_test-%d" % posix.getpid()
 
 
 def check(label, fn):
@@ -19,7 +19,7 @@ def check(label, fn):
         got = fn()
     except Exception as exc:
         got = type(exc).__name__ + ": " + str(exc)
-    print(label.ljust(32), repr(got))
+    print(label.ljust(32), repr(got).replace("-%d" % posix.getpid(), ""))
 
 
 def cleanup(*names):

@@ -130,7 +130,7 @@ check("write once it is gone", lambda: (b.write(b"!"), b.getvalue()[:4]))
 r = io.BytesIO(b"abcdef")
 check("BytesIO re-init, no args", lambda: (r.__init__(), r.getvalue()))
 check("BytesIO re-init, an arg", lambda: (r.__init__(b"xy"), r.getvalue()))
-TMP = "/tmp/apython_review_regressions"
+TMP = "/tmp/apython_review_regressions-%d" % posix.getpid()
 open(TMP, "wb").write(b"hello")
 f = _io.FileIO(TMP, "rb")
 check("FileIO re-init", lambda: (f.__init__(TMP, "rb"), f.read(5)))
@@ -857,7 +857,7 @@ check("follow_symlinks=True",
 
 # FIO_APPENDING was set and never read: O_APPEND positions the writes, not
 # the offset, so an explicit seek to the end is what makes tell() right.
-_APP = "/tmp/apython_review_append"
+_APP = "/tmp/apython_review_append-%d" % posix.getpid()
 
 
 def append_positions():
@@ -879,7 +879,7 @@ check("append mode positions", append_positions)
 
 # _pack_cookie was called with four positional arguments, so need_eof was
 # never set and seek(tell()) mis-decoded a pending carriage return.
-_CR = "/tmp/apython_review_cr"
+_CR = "/tmp/apython_review_cr-%d" % posix.getpid()
 
 
 def seek_to_tell():
