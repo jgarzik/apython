@@ -79,7 +79,7 @@ SBX_SUBN    equ 80
 SBX_PIECE   equ 88              ; a piece on its way into the list
 SBX_CALL    equ 104             ; two Values: an argument vector
 SBX_STATE   equ 104 + SRE_State_size
-SBX_FRAME   equ SBX_STATE + 8   ; SRE_State_size is 8 mod 16; + 2 pushes
+SBX_FRAME   equ SBX_STATE       ; + 2 pushes
 DEF_FUNC_LOCAL sre_subx, SBX_FRAME
     push r12
     push r13
@@ -347,3 +347,7 @@ DEF_FUNC_LOCAL sre_subx, SBX_FRAME
     add rsp, 8
     ret
 END_FUNC sre_subx
+
+%if (SBX_FRAME + 16) % 16
+%error sre_subx: its frame is not 16-aligned
+%endif
