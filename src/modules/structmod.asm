@@ -26,7 +26,6 @@ extern ap_realloc
 extern builtin_func_new_checked
 extern builtin_func_new_kw
 extern builtin_next_fn
-extern bytearray_type
 extern bytes_new
 extern bytes_type
 extern descr_alloc
@@ -46,6 +45,7 @@ extern getset_descr_new
 extern math_bind_kw_named
 extern module_new
 extern obj_as_index
+extern obj_as_index_seq
 extern obj_decref
 extern set_exception
 extern set_type_error_with_name
@@ -91,8 +91,8 @@ END_FUNC st_mod_set_error
 ;; st_get_ro_buf(rdi = obj Value, rsi = Py_buffer* view)
 ;;   -> rax = ptr (or 0 on error), rdx = byte len
 ;;
-;; Fast-paths exact bytes and exact bytearray (leaving view->obj = 0).
-;; Falls back to PyObject_GetBuffer(obj, view, PyBUF_SIMPLE).
+;; Exact bytes are read where they are (view->obj = 0); anything else gives a
+;; buffer, which keeps a bytearray from being resized while it is read.
 ;; Fails: 0
 ;; ============================================================================
 SRB_VIEW  equ 8
@@ -105,21 +105,9 @@ DEF_FUNC_LOCAL st_get_ro_buf, SRB_FRAME
     ja .general
     mov rax, [rdi + PyObject.ob_type]
     IS_TYPE rax, bytes_type
-    jne .chk_ba
+    jne .general
     mov rdx, [rdi + PyBytesObject.ob_size]
     lea rax, [rdi + PyBytesObject.data]
-    leave
-    ret
-
-.chk_ba:
-    IS_TYPE rax, bytearray_type
-    jne .general
-    mov rdx, [rdi + PyByteArrayObject.ob_size]
-    mov rax, [rdi + PyByteArrayObject.ob_bytes]
-    test rax, rax
-    jnz .ba_ok
-    lea rax, [rel st_empty_buf]
-.ba_ok:
     leave
     ret
 
@@ -607,6 +595,8 @@ DEF_FUNC_LOCAL st_parse_format, SPF_FRAME
     mov [rcx + StructCode.op], r8b
     mov al, byte [rbp - SPF_BIG]
     mov [rcx + StructCode.big], al
+    mov al, byte [rbp - SPF_NATIVE]
+    mov [rcx + StructCode.native], al
     mov [rcx + StructCode.letter], r11b
     mov rax, [rbp - SPF_SIZE]
     mov [rcx + StructCode.offset], rax
@@ -1244,7 +1234,8 @@ DEF_FUNC_LOCAL st_pack_into_core, SPIC_FRAME
 
     ; 3. Offset conversion & bounds check
     mov rdi, [rbp - SPIC_OFF]
-    call obj_as_index           ; err: checked via ERR_M1 below
+    xor esi, esi                ; the usual words for what is no index
+    call obj_as_index_seq       ; err: checked via ERR_M1 below
     ERR_M1 .fail_pop_rel
     mov [rbp - SPIC_ORIG], rax
     pop rdx                     ; buflen
@@ -1954,7 +1945,7 @@ DEF_FUNC_LOCAL st_fn_pack, SFP_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     FAIL exc_TypeError_type, "_struct.pack() takes no keyword arguments", .fail
 .no_fmt:
-    FAIL exc_TypeError_type, "pack expected at least 1 argument, got 0", .fail
+    FAIL exc_TypeError_type, "missing format argument", .fail
 .fail:
     RET_NULL
     leave

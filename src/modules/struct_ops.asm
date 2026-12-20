@@ -25,6 +25,7 @@ extern exc_OverflowError_type
 extern int_from_sm2
 extern obj_as_index_object
 extern obj_decref
+extern dunder_operand_is_int
 extern obj_is_true
 extern set_exception
 extern snprintf
@@ -43,6 +44,31 @@ DEF_FUNC_LOCAL st_set_error
     leave
     ret
 END_FUNC st_set_error
+
+;; ============================================================================
+;; st_overflow(rdi = the item, rsi = the OverflowError's words) -> void
+;;
+;; An item that is an int is struct.error's to refuse; any other keeps its
+;; OverflowError.
+;; ============================================================================
+SOV_MSG   equ 8
+SOV_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL st_overflow, SOV_FRAME
+    mov [rbp - SOV_MSG], rsi
+    call dunder_operand_is_int
+    test eax, eax
+    jnz .is_int
+    lea rdi, [rel exc_OverflowError_type]
+    mov rsi, [rbp - SOV_MSG]
+    call set_exception
+    leave
+    ret
+.is_int:
+    lea rdi, [rel st_e_too_large]
+    call st_set_error
+    leave
+    ret
+END_FUNC st_overflow
 
 ;; ============================================================================
 ;; st_int_range_err(edi = format letter, esi = size bytes (1,2,4,8), edx = unsigned)
@@ -177,7 +203,9 @@ DEF_FUNC_LOCAL st_extract_int, SEI_FRAME
 
 .imm_u64:
     test rdi, rdi
-    js .imm_range_u64
+    jns .imm_ok
+    cmp edx, 'P'                ; a pointer is taken from either sign
+    jne .imm_range_u64
 
 .imm_ok:
     mov rax, rdi
@@ -306,7 +334,10 @@ DEF_FUNC_LOCAL st_extract_int, SEI_FRAME
     cmp rsi, SC_U32
     je .heap_range_err
     cmp rsi, SC_U64
-    je .heap_range_err
+    jne .heap_neg1_signed
+    cmp dword [rbp - SEI_CHAR], 'P'
+    jne .heap_range_err
+.heap_neg1_signed:
     ; Signed: fits i64 iff mag <= 0x8000000000000000
     mov rax, 0x8000000000000000
     cmp rdi, rax
@@ -355,6 +386,8 @@ DEF_FUNC_LOCAL st_extract_int, SEI_FRAME
     ret
 
 .heap_range_err:
+    cmp dword [rbp - SEI_CHAR], 'P'
+    je .pointer_range
     mov rdi, [rbp - SEI_OBJ]
     call obj_decref
     mov rsi, [rbp - SEI_OP]
@@ -380,6 +413,19 @@ DEF_FUNC_LOCAL st_extract_int, SEI_FRAME
     mov esi, 8
     xor edx, edx
     call st_int_range_err
+    jmp .fail
+
+.pointer_range:
+    mov rdi, [rbp - SEI_OBJ]
+    mov eax, dword [rdi + PyIntObject.size]
+    mov [rbp - SEI_OP], rax
+    call obj_decref
+    mov rdi, [rbp - SEI_VAL]
+    cmp dword [rbp - SEI_OP], 0
+    lea rsi, [rel st_e_c_long]
+    lea rax, [rel st_e_c_ulong]
+    cmovns rsi, rax
+    call st_overflow
     jmp .fail
 
 .not_an_int:
@@ -440,7 +486,8 @@ DEF_FUNC_LOCAL st_extract_f64
 END_FUNC st_extract_f64
 
 ;; ============================================================================
-;; st_f64_to_f16(rdi = raw f64 bits) -> eax = uint16 binary16, edx = 1 ok / 0 ovf
+;; st_f64_to_f16(rdi = raw f64 bits) -> eax = uint16 binary16, and edx = 1, or
+;;   0 when it is too large for one (nothing is raised)
 ;; Exact IEEE-754 binary64 -> binary16 conversion (round-to-nearest-even,
 ;; subnormals, signed zero, Inf, qNaN) in pure x86-64-v2.
 ;; ============================================================================
@@ -560,8 +607,6 @@ DEF_FUNC_LOCAL st_f64_to_f16
     ret
 
 .ovf:
-    FAIL exc_OverflowError_type, "float too large to pack with e format", .ovf_ret
-.ovf_ret:
     xor eax, eax
     xor edx, edx
     leave
@@ -1094,7 +1139,7 @@ DEF_FUNC st_pack_into_buf, SPB_FRAME
     mov rdi, rax
     call st_f64_to_f16
     test edx, edx
-    jz .fail_pop
+    jz .f16_ovf
     cmp byte [rbx + StructCode.big], 0
     je .w16_f
     rol ax, 8
@@ -1127,7 +1172,9 @@ DEF_FUNC st_pack_into_buf, SPB_FRAME
     mov eax, edx
     and eax, 0x7f800000
     cmp eax, 0x7f800000
-    je .f32_ovf
+    jne .f32_ok
+    cmp byte [rbx + StructCode.native], 0
+    je .f32_ovf                 ; the C conversion gives an infinity
 .f32_ok:
     cmp byte [rbx + StructCode.big], 0
     je .w32_f
@@ -1141,8 +1188,15 @@ DEF_FUNC st_pack_into_buf, SPB_FRAME
     jnz .loop_f32
     jmp .next_code
 
+.f16_ovf:
+    lea rsi, [rel st_e_f16_ovf]
+    jmp .flt_ovf
 .f32_ovf:
-    FAIL exc_OverflowError_type, "float too large to pack with f format", .fail_pop
+    lea rsi, [rel st_e_f32_ovf]
+.flt_ovf:
+    mov rdi, [r13 - 8]
+    call st_overflow
+    jmp .fail_pop
 
 ; --- Float64 ('d') ---
 .loop_f64:
@@ -1205,6 +1259,16 @@ DEF_FUNC st_pack_into_buf, SPB_FRAME
     add rsp, 8
     pop rcx
 .fail:
+    ; What was not reached is left as zeros.
+    mov rcx, [rbp - SPB_SELF]
+    mov rcx, [rcx + PyStructObject.s_size]
+    add rcx, [rbp - SPB_DST]
+    sub rcx, r14
+    jle .zeroed
+    mov rdi, r14
+    xor eax, eax
+    rep stosb
+.zeroed:
     RET_NULL
     pop r14
     pop r13
@@ -1557,6 +1621,11 @@ END_FUNC st_unpack_from_buf
 
 section .rodata
 st_e_not_int:   db "required argument is not an integer", 0
+st_e_too_large: db "int too large to convert", 0
+st_e_c_long:    db "Python int too large to convert to C long", 0
+st_e_c_ulong:   db "Python int too large to convert to C unsigned long", 0
+st_e_f16_ovf:   db "float too large to pack with e format", 0
+st_e_f32_ovf:   db "float too large to pack with f format", 0
 st_e_not_flt:   db "required argument is not a float", 0
 st_e_char:      db "char format requires a bytes object of length 1", 0
 st_e_bytes:     db "argument for 's' must be a bytes object", 0
