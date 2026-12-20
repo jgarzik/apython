@@ -11,6 +11,7 @@
 extern int_divmod
 extern str_from_cstr
 extern int_add
+extern int_get_real
 extern int_sub
 extern int_mul
 extern int_mod
@@ -345,7 +346,7 @@ bool_number_methods:
     dq 0                    ; nb_float
     dq int_floordiv         ; nb_floor_divide
     dq int_true_divide      ; nb_true_divide
-    dq 0                    ; nb_index
+    dq int_get_real         ; nb_index: 0 or 1
     dq 0                        ; nb_iadd         +168
     dq 0                        ; nb_isub         +176
     dq 0                        ; nb_imul         +184
