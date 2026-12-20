@@ -144,6 +144,11 @@ DEF_FUNC_LOCAL cm_key, CMK_FRAME
     extern float_to_f64
     call float_to_f64
     movq rdi, xmm0              ; its bits, wherever it is kept
+    ucomisd xmm0, xmm0
+    jnp .cmk_float_bits
+    mov rdi, [rbp - CMK_VAL]    ; a NaN equals only itself: its address,
+    not rdi                     ; turned into the bits of no other float
+.cmk_float_bits:
     call val_from_i64
     mov [rbx + 8], rax
     jmp .cmk_have
