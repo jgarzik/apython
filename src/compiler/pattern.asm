@@ -664,11 +664,21 @@ DEF_FUNC_LOCAL par_closed_pattern, CP_FRAME
 
 ;; A bare name captures; a dotted name is a value to compare against; a name
 ;; followed by '(' is a class pattern.
+;; `_` is the wildcard whatever follows, so `_(1)` and `_.a` are no patterns.
 .name:
+    mov rdi, rbx
+    call par_peek
+    cmp dword [rax + Token.len], 1
+    jne .not_wildcard
+    mov rcx, [rax + Token.start]
+    cmp byte [rcx], '_'
+    je .capture
+.not_wildcard:
     mov rdi, rbx
     call par_name_is_dotted_or_call
     test eax, eax
     jnz .value
+.capture:
     mov rdi, rbx
     call par_wildcard_or_name
     test rax, rax
