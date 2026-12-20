@@ -27,6 +27,7 @@
 import os
 import re
 import sys
+import tempfile
 
 
 def show(label, fn):
@@ -122,11 +123,11 @@ print("builtin attr:", isinstance(argv, list))
 
 # An ImportError raised by the module's own body must not be replaced by this
 # message -- the real cause has to survive.
-os.makedirs("/tmp/apy_impfrom", exist_ok=True)
-with open("/tmp/apy_impfrom/raiser_zzz.py", "w") as f:
-    f.write("raise ImportError('the real cause')\n")
-sys.path.insert(0, "/tmp/apy_impfrom")
-try:
-    from raiser_zzz import anything
-except ImportError as e:
-    print("body's own error survives:", e)
+with tempfile.TemporaryDirectory() as directory:
+    with open(os.path.join(directory, "raiser_zzz.py"), "w") as f:
+        f.write("raise ImportError('the real cause')\n")
+    sys.path.insert(0, directory)
+    try:
+        from raiser_zzz import anything
+    except ImportError as e:
+        print("body's own error survives:", e)
