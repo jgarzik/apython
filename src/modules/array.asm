@@ -657,7 +657,7 @@ DEF_FUNC array_store_item, ASI_FRAME
     ret
 .asi_need_char:
     SET_EXC exc_TypeError_type, \
-            "array item must be a unicode character"
+            "array item must be unicode character"
     xor eax, eax
     pop rbx
     leave
@@ -935,10 +935,8 @@ END_FUNC array_append_value
 ;; checks apply to each.
 ;; ============================================================================
 AEI_ARR   equ 8
-AEI_ITER  equ 16
 global array_extend_iterable
-AEI_S1    equ 48            ; spill slots, by nesting depth
-AEI_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
+AEI_FRAME equ 8             ; + 1 push = 16, 16-aligned
 DEF_FUNC array_extend_iterable, AEI_FRAME
     push rbx
     mov [rbp - AEI_ARR], rdi
@@ -999,47 +997,105 @@ DEF_FUNC array_extend_iterable, AEI_FRAME
     mov rdi, rbx
     call get_iterator
     ERR_NULL .aei_fail
-    mov [rbp - AEI_ITER], rax
-.aei_loop:
-    mov rdi, [rbp - AEI_ITER]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .aei_done
-    call rax
-    test rax, rax
-    jz .aei_done
-    mov rbx, rax
     mov rdi, [rbp - AEI_ARR]
     mov rsi, rax
-    call array_append_value     ; err: tested below, once the item is released
-    mov [rbp - AEI_S1], rax
-    ; DECREF_V, not obj_decref: tp_iternext answers a VALUE, and an int
-    ; immediate is not a pointer to dereference.
-    mov rdi, rbx
-    DECREF_V rdi, rcx
-    mov rax, [rbp - AEI_S1]
-    test eax, eax
-    jz .aei_iter_fail
-    jmp .aei_loop
-.aei_done:
-    mov rdi, [rbp - AEI_ITER]
-    call obj_decref
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .aei_fail
-    mov eax, 1
+    call array_extend_iterator
+    ERR_NULL .aei_fail
     pop rbx
     leave
     ret
-.aei_iter_fail:
-    mov rdi, [rbp - AEI_ITER]
-    call obj_decref
 .aei_fail:
     RET_NULL
     pop rbx
     leave
     ret
 END_FUNC array_extend_iterable
+
+;; ============================================================================
+;; array_extend_iterator(rdi = the array, rsi = an iterator, ours to release)
+;;   -> eax = 1
+;; Fails: 0
+;; ============================================================================
+AET_ARR   equ 8
+AET_ITER  equ 16
+AET_RES   equ 24
+AET_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL array_extend_iterator, AET_FRAME
+    push rbx
+    mov [rbp - AET_ARR], rdi
+    mov [rbp - AET_ITER], rsi
+.loop:
+    mov rdi, [rbp - AET_ITER]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_iternext]
+    test rax, rax
+    jz .done
+    call rax
+    test rax, rax
+    jz .done
+    mov rbx, rax
+    mov rdi, [rbp - AET_ARR]
+    mov rsi, rax
+    call array_append_value     ; err: tested below, once the item is released
+    mov [rbp - AET_RES], rax
+    ; DECREF_V, not obj_decref: tp_iternext answers a VALUE, and an int
+    ; immediate is not a pointer to dereference.
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    cmp dword [rbp - AET_RES], 0
+    jne .loop
+    mov rdi, [rbp - AET_ITER]
+    call obj_decref
+    jmp .fail
+.done:
+    mov rdi, [rbp - AET_ITER]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .fail
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.fail:
+    RET_NULL
+    pop rbx
+    leave
+    ret
+END_FUNC array_extend_iterator
+
+;; ============================================================================
+;; array_extend_items(rdi = the array, rsi = a Value) -> eax = 1
+;; Fails: 0
+;;
+;; As array_extend_iterable, but a list or a tuple gives the items it holds: an
+;; __iter__ that its class defines is not asked.
+;; ============================================================================
+AEM_ARR   equ 8
+AEM_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL array_extend_items, AEM_FRAME
+    V_TEST_PTR rsi, rax
+    ja .iterable
+    mov rax, [rsi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_flags]
+    lea rcx, [rel list_tp_iter]
+    test rax, TYPE_FLAG_LIST_SUBCLASS
+    jnz .direct
+    lea rcx, [rel tuple_tp_iter]
+    test rax, TYPE_FLAG_TUPLE_SUBCLASS
+    jz .iterable
+.direct:
+    mov [rbp - AEM_ARR], rdi
+    mov rdi, rsi
+    call rcx
+    mov rdi, [rbp - AEM_ARR]
+    mov rsi, rax
+    call array_extend_iterator  ; err: its 0 is this function's own
+    leave
+    ret
+.iterable:
+    leave
+    jmp array_extend_iterable
+END_FUNC array_extend_items
 
 ;; ============================================================================
 ;; array_type_new(rdi = the type, rsi = args, rdx = nargs) -> a Value
@@ -1170,7 +1226,7 @@ DEF_FUNC array_type_new, ATN_FRAME
 
 .atn_init_iter:
     mov rdi, [rbp - ATN_ARR]
-    call array_extend_iterable
+    call array_extend_items
     ERR_NULL .atn_drop
 
 .atn_done:
@@ -1187,7 +1243,6 @@ DEF_FUNC array_type_new, ATN_FRAME
     mov rdx, [rbp - ATN_ARGS]
     mov rdx, [rdx]
     add rdx, PyStrObject.data
-    extern exc_format
     call exc_format
 .atn_drop:
     mov rdi, [rbp - ATN_ARR]
@@ -1235,8 +1290,15 @@ DEF_FUNC array_type_new, ATN_FRAME
     call set_type_error_with_name
     jmp .atn_null
 .atn_arity:
-    FAIL exc_TypeError_type, \
-          "array() takes 1 or 2 arguments", .atn_null
+    mov rdx, [rbp - ATN_NARGS]
+    CSTRING rsi, "array() takes at least 1 argument (%d given)"
+    test rdx, rdx
+    jz .atn_raise_arity
+    CSTRING rsi, "array() takes at most 2 arguments (%d given)"
+.atn_raise_arity:
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    jmp .atn_null
 END_FUNC array_type_new
 
 ;; ============================================================================
@@ -1454,6 +1516,11 @@ extern array_inplace_repeat
 extern array_contains
 extern array_subscript_full
 extern array_ass_subscript_full
+extern array_index_arg
+extern array_tp_iter
+extern exc_format
+extern list_tp_iter
+extern tuple_tp_iter
 extern array_method_add
 extern array_method_iadd
 extern array_method_mul
@@ -1487,7 +1554,7 @@ DEF_FUNC array_ass_subscript_int, AAS_FRAME
     mov [rbp - AAS_ARR], rdi
     mov [rbp - AAS_VAL], rdx
     mov rdi, rsi
-    call obj_as_index
+    call array_index_arg
     ERR_M1 .aas_fail
     mov rdi, [rbp - AAS_ARR]
     test rax, rax
@@ -1872,7 +1939,7 @@ DEF_FUNC array_method_fromlist, AMFL_FRAME
     mov rdx, [rax + PyArrayObject.ob_size]
     mov [rbp - AMFL_OLD], rdx
     mov rdi, rax
-    call array_extend_iterable
+    call array_extend_items
     ERR_NULL .amfl_rollback
     LOAD_NONE rax
     INCREF rax
@@ -2160,7 +2227,7 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     FAIL exc_ValueError_type, \
          "fromunicode() may only be called on unicode type arrays", .afu_fail
 .afu_not_str:
-    CSTRING rdi, `fromunicode() argument must be str, not \x01`
+    CSTRING rdi, `fromunicode() argument must be str, not \x02`
     call set_type_error_with_name
     jmp .afu_fail
 END_FUNC array_fromunicode_str
@@ -2587,7 +2654,7 @@ DEF_FUNC array_method_fromfile, AFF_FRAME
     leave
     ret
 .aff_nomem:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     xor eax, eax
     leave
     ret
@@ -3184,21 +3251,6 @@ DEF_FUNC array_module_create, AMC_FRAME
     leave
     ret
 END_FUNC array_module_create
-
-;; ============================================================================
-;; array_tp_iter(rdi = the array) -> rax = an iterator over it, or 0
-;;
-;; The generic sequence iterator, which walks through sq_item.  CPython's
-;; array has an iterator type of its own; this one answers the same items in
-;; the same order, and it is the one already written.
-;; ============================================================================
-global array_tp_iter
-DEF_FUNC array_tp_iter
-    extern seq_iter_new
-    call seq_iter_new
-    leave
-    ret
-END_FUNC array_tp_iter
 
 ;; ============================================================================
 ;; array_method_getitem(args, nargs) -> the item at args[1], as a Value

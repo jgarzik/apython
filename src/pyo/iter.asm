@@ -269,7 +269,7 @@ END_FUNC tuple_iter_dealloc
 ;; tuple_tp_iter(PyTupleObject *tuple) -> PyTupleIterObject*
 ;; tp_iter for tuple type
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL tuple_tp_iter
+DEF_FUNC_BARE tuple_tp_iter
     jmp tuple_iter_new
 END_FUNC tuple_tp_iter
 

@@ -5,8 +5,6 @@
 Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
 entry in the commit that fixes it and adds its test.
 
-- **`array`.** The iterator's name, the index errors, and several messages;
-  an array made from a list subclass iterates it.
 - **`struct`.** `P` takes no negative number; offset and overflow messages.
 - **`marshal`.** Nested tuples are not limited; two messages.
 - **`decimal`.** `__pow__()` without an argument, and `format()` with a fill

@@ -383,6 +383,8 @@ unnamed_static_types:
     dq callable_iter_type
     extern seq_iter_type
     dq seq_iter_type
+    extern array_iter_type
+    dq array_iter_type
     extern dict_iter_type
     dq dict_iter_type
     extern dict_value_iter_type

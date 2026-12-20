@@ -207,6 +207,8 @@ extern dictiter_reduce
 extern dictrev_reduce
 extern reversed_length_hint
 extern seq_iter_reduce
+extern array_iter_reduce
+extern array_iter_setstate
 extern seq_iter_length_hint
 extern reversed_iter_reduce
 extern reversed_iter_setstate
@@ -249,6 +251,7 @@ iter_type_table:
     ITER_ROW_PICKLE filter_iter, filter_iter_reduce, 0, 0
     ITER_ROW_PICKLE callable_iter, callable_iter_reduce, 0, 0
     ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, seq_iter_length_hint
+    ITER_ROW_PICKLE array_iter, array_iter_reduce, array_iter_setstate, 0
     ITER_ROW_PICKLE reversed_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW_PICKLE list_rev_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW_PICKLE ga_iter, ga_iter_reduce, 0, 0

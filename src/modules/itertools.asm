@@ -2458,10 +2458,9 @@ END_FUNC reversed_type_call
 
 ;; seq_iter_new(rdi=obj) -> seq_iter_type instance
 ;; obj must be INCREFed by caller (we take ownership)
-global seq_iter_new
 SIN_S1    equ 16            ; spill slots, by nesting depth
 SIN_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
-DEF_FUNC seq_iter_new, SIN_FRAME
+DEF_FUNC_LOCAL seq_iter_new, SIN_FRAME
     push rbx
     mov rbx, rdi                   ; save obj
 

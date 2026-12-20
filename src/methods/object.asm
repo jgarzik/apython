@@ -892,6 +892,7 @@ extern map_iter_type
 extern filter_iter_type
 extern callable_iter_type
 extern seq_iter_type
+extern array_iter_type
 extern csv_reader_type
 extern reversed_iter_type
 extern list_rev_iter_type
@@ -985,6 +986,8 @@ DEF_DUNDER_ITER callable_iter
 DEF_DUNDER_NEXT callable_iter
 DEF_DUNDER_ITER seq_iter
 DEF_DUNDER_NEXT seq_iter
+DEF_DUNDER_ITER array_iter
+DEF_DUNDER_NEXT array_iter
 DEF_DUNDER_ITER reversed_iter
 DEF_DUNDER_NEXT reversed_iter
 DEF_DUNDER_ITER list_rev_iter

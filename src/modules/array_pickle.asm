@@ -8,6 +8,7 @@
 %include "object.inc"
 %include "value.inc"
 
+extern set_type_error_with_name
 extern array_type
 extern array_find_code
 extern array_new_empty_type
@@ -468,17 +469,29 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
 .arec_arity:
     FAIL exc_TypeError_type, "_array_reconstructor() takes exactly 4 arguments", .arec_fail
 .arec_not_type:
-    FAIL exc_TypeError_type, "first argument must be a type object", .arec_fail
+    CSTRING rsi, "first argument must be a type object, not %T"
+    mov rdx, [rbx]
+    jmp .arec_type_error
 .arec_not_subtype:
-    FAIL exc_TypeError_type, "first argument is not a subtype of array.array", .arec_fail
+    CSTRING rsi, "%N is not a subtype of array.array"
+    mov rdx, [rbx]
+    jmp .arec_type_error
 .arec_bad_tc_type:
-    FAIL exc_TypeError_type, "second argument must be a unicode character", .arec_fail
+    mov rsi, [rbx + ARG1]
+    CSTRING rdi, `_array_reconstructor() argument 2 must be a unicode character, not \x02`
+    call set_type_error_with_name
+    jmp .arec_fail
 .arec_bad_tc_val:
     FAIL exc_ValueError_type, "second argument must be a valid type code", .arec_fail
 .arec_bad_mf:
     FAIL exc_ValueError_type, "third argument must be a valid machine format code.", .arec_fail
 .arec_not_bytes:
-    FAIL exc_TypeError_type, "fourth argument should be bytes", .arec_fail
+    CSTRING rsi, "fourth argument should be bytes, not %T"
+    mov rdx, [rbx + ARG3]
+.arec_type_error:
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    jmp .arec_fail
 .arec_bad_len:
     FAIL exc_ValueError_type, "string length not a multiple of item size", .arec_fail
 .arec_bad_u_tc:

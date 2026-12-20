@@ -146,7 +146,8 @@ section .text
 ;; ============================================================================
 MTD_VAL   equ 8
 MTD_RES   equ 16
-MTD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+MTD_INT   equ 24
+MTD_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC math_to_double, MTD_FRAME
     mov [rbp - MTD_VAL], rdi
 
@@ -166,6 +167,7 @@ DEF_FUNC math_to_double, MTD_FRAME
     call dunder_operand_is_int
     test eax, eax
     jz .mtd_ok
+.mtd_int:
     movsd xmm0, [rbp - MTD_RES]
     andpd xmm0, [rel mm_absmask]
     ucomisd xmm0, [rel mm_inf]
@@ -223,11 +225,13 @@ DEF_FUNC math_to_double, MTD_FRAME
     ; is parked in the result slot across the release.
     movsd [rbp - MTD_RES], xmm0
     mov rdi, [rbp - MTD_VAL]
+    call dunder_operand_is_int
+    mov [rbp - MTD_INT], rax
+    mov rdi, [rbp - MTD_VAL]
     DECREF_V rdi, rcx
-    movsd xmm0, [rbp - MTD_RES]
-    mov eax, 1
-    leave
-    ret
+    cmp dword [rbp - MTD_INT], 0
+    jz .mtd_ok
+    jmp .mtd_int
 
 .mtd_drop:
     mov rdi, [rbp - MTD_VAL]
