@@ -1530,6 +1530,7 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     mov rdi, [rbp - TSM_TYPE]
     mov rsi, [rax + PyBuiltinObject.func_name]
     call builtin_kind_of
+    mov r8d, edx                ; what a slot wrapper takes
     add rsp, 8
     pop rdx                     ; the builtin
     mov rcx, [rbp - TSM_TYPE]
@@ -1545,6 +1546,14 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     jne .tsm_typed
     lea r9, [rel wrapper_descriptor_type]
     mov [rdx + PyObject.ob_type], r9
+    ; Its arguments, self included, are the slot's to say.
+    cmp r8d, WRAP_ANY
+    je .tsm_typed
+    lea r9, [rel tsm_wrapper_args]
+    movzx eax, byte [r9 + r8*2]
+    mov [rdx + PyBuiltinObject.min_args], rax
+    movzx eax, byte [r9 + r8*2 + 1]
+    mov [rdx + PyBuiltinObject.max_args], rax
 .tsm_typed:
     pop r8
     pop rcx
@@ -1709,9 +1718,48 @@ DEF_FUNC builtin_func_method_get
     ret
 END_FUNC builtin_func_method_get
 
+section .rodata
+tsm_wrapper_args:               ; by WRAP_*: the fewest and the most, with self
+    db 0, 0,  1, 1,  2, 2,  2, 2,  2, 2,  2, 3,  3, 3
+section .text
+
+;; ============================================================================
+;; wrapper_wording(rdi = a slot wrapper) -> eax = WRAP_ONE_OR_TWO, WRAP_ONE_GAP
+;;   for any other whose messages start with a space, or WRAP_ONE
+;; ============================================================================
+DEF_FUNC wrapper_wording, 8             ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rsi, [rdi + PyBuiltinObject.func_name]
+    mov rdi, [rdi + PyBuiltinObject.func_owner]
+    call builtin_kind_of
+    mov eax, edx
+    cmp edx, WRAP_ONE_OR_TWO
+    je .out
+    cmp edx, WRAP_TWO
+    je .gap
+    cmp edx, WRAP_REPEAT
+    jne .out
+    mov rcx, [rbx + PyBuiltinObject.func_owner]
+    mov rcx, [rcx + PyTypeObject.tp_as_sequence]
+    test rcx, rcx
+    jz .plain
+    cmp qword [rcx + PySequenceMethods.sq_repeat], 0
+    je .plain
+.gap:
+    mov eax, WRAP_ONE_GAP
+    jmp .out
+.plain:
+    mov eax, WRAP_ONE
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC wrapper_wording
+
 ;; ============================================================================
 ;; builtin_kind_of(rdi = the owning type, rsi = the name string)
-;;   -> rax = BUILTIN_KIND_METHOD or BUILTIN_KIND_WRAPPER
+;;   -> rax = BUILTIN_KIND_METHOD, or BUILTIN_KIND_WRAPPER and edx = its WRAP_*
 ;;
 ;; CPython builds a wrapper_descriptor for every name in its slotdefs table
 ;; and a method_descriptor for everything else, so the answer is a name
@@ -1761,7 +1809,11 @@ DEF_FUNC_LOCAL builtin_kind_of, BKO_FRAME
     call bko_name_in_table
     test eax, eax
     jz .bko_method
+    mov edx, eax
+    jmp .bko_shaped
 .bko_wrapper:
+    mov edx, WRAP_ONE
+.bko_shaped:
     mov eax, BUILTIN_KIND_WRAPPER
     pop rbx
     leave

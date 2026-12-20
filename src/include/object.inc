@@ -1665,6 +1665,15 @@ BUILTIN_MAX_UNKNOWN   equ -0x40000000
 BUILTIN_KIND_FUNCTION equ 0
 BUILTIN_KIND_METHOD   equ 1
 BUILTIN_KIND_WRAPPER  equ 2
+; What a slot wrapper takes besides self, by CPython's wrapper function for the
+; slot.  GAP is the wording of PyArg_UnpackTuple given an empty name.
+WRAP_NONE             equ 1
+WRAP_ONE              equ 2
+WRAP_ONE_GAP          equ 3
+WRAP_REPEAT           equ 4   ; WRAP_ONE_GAP where the slot is a sequence's
+WRAP_ONE_OR_TWO       equ 5
+WRAP_TWO              equ 6
+WRAP_ANY              equ 7
 ; Wrapped in a classmethod or a staticmethod, so it belongs to the TYPE
 ; rather than to an instance: int.from_bytes, float.fromhex, dict.fromkeys,
 ; str.maketrans.  CPython's METH_CLASS and METH_STATIC both repr this way --

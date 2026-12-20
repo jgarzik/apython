@@ -1254,7 +1254,7 @@ DEF_FUNC gen_method_del, GMD_FRAME
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gmd_check_suspended
     IS_OBJ_TYPE rbx, coro_type
-    jne .gmd_none
+    jne .gmd_check_suspended
     DUNDER_EXC_SAVE r12
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rbx

@@ -18,6 +18,7 @@
 %include "builtindoc.inc"
 
 ; --- the message primitives, which stay in object.asm ---
+extern wrapper_wording
 extern msg_append_i64
 extern rbt_append_cstr
 extern rbt_typename
@@ -414,7 +415,6 @@ RBA_GOT   equ 16
 RBA_WANT  equ 24
 RBA_OVER  equ 32            ; 1 = too many, 0 = too few
 RBA_BUF   equ 240
-RBA_TMP   equ 248           ; a temporary held across a call
 RBA_NKW   equ 256
 RBA_ARITY equ 264           ; what builtin_arity_of answered
 RBA_CLS   equ 272           ; the class a class method was called on, or 0
@@ -431,35 +431,27 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     ; A slot wrapper has its own wording, and never names itself.
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
     jne .rba_method
-    ; ...except that the two-argument item wrappers go through CPython's
-    ; OTHER helper, whose format leaves a gap for the name it was given
-    ; empty.  __setitem__ and __delitem__ are the pair.
-    mov rsi, [rdi + PyBuiltinObject.func_name]
-    lea rdi, [rsi + PyStrObject.data]
-    CSTRING rsi, "__setitem__"
-    mov [rbp - RBA_TMP], rdx
-    call str_data_cmp
-    mov rdx, [rbp - RBA_TMP]
-    test eax, eax
-    jz .rba_wrapper_gap
-    mov rcx, [rbp - RBA_DESC]
-    mov rsi, [rcx + PyBuiltinObject.func_name]
-    lea rdi, [rsi + PyStrObject.data]
-    CSTRING rsi, "__delitem__"
-    mov [rbp - RBA_TMP], rdx
-    call str_data_cmp
-    mov rdx, [rbp - RBA_TMP]
-    test eax, eax
-    jz .rba_wrapper_gap
-    xor edx, edx
-    jmp .rba_wrapper
-.rba_wrapper_gap:
-    mov edx, 1
-.rba_wrapper:
+    call wrapper_wording
     mov rdi, [rbp - RBA_WANT]
     mov rsi, [rbp - RBA_GOT]
+    cmp eax, WRAP_ONE_OR_TWO
+    je .rba_one_or_two
+    xor edx, edx
+    cmp eax, WRAP_ONE_GAP
+    sete dl
     leave
     jmp set_wrapper_arity
+.rba_one_or_two:
+    mov rdx, rsi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, " expected at most 2 arguments, got %d"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_one_or_two_say
+    CSTRING rsi, " expected at least 1 argument, got %d"
+.rba_one_or_two_say:
+    call exc_format
+    leave
+    ret
 
 .rba_method:
     mov rdi, [rbp - RBA_DESC]

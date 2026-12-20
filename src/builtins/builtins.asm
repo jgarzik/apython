@@ -589,7 +589,8 @@ DEF_FUNC_BARE builtin_func_call
 END_FUNC builtin_func_call
 
 
-;; bko_name_in_table(rdi = a NULL-terminated table of C strings) -> eax
+;; bko_name_in_table(rdi = a NULL-terminated table of BKO_NAME rows)
+;;   -> eax = the row's WRAP_*, or 0
 ;; rbx holds the name being looked for; the caller keeps it there.
 global bko_name_in_table
 DEF_FUNC bko_name_in_table
@@ -610,10 +611,10 @@ DEF_FUNC bko_name_in_table
     inc rcx
     jmp .bnt_cmp
 .bnt_next:
-    add r8, 8
+    add r8, 16
     jmp .bnt_loop
 .bnt_yes:
-    mov eax, 1
+    mov eax, [r8 + 8]
     leave
     ret
 .bnt_no:
@@ -669,10 +670,10 @@ DEF_FUNC bko_type_in_table
 END_FUNC bko_type_in_table
 
 section .rodata
-%macro BKO_NAME 1
+%macro BKO_NAME 2               ; a slot wrapper's name, what it takes
     %%s: db %1, 0
     section .data
-    dq %%s
+    dq %%s, %2
     section .rodata
 %endmacro
 
@@ -681,83 +682,83 @@ align 8
 global bko_wrapper_names
 bko_wrapper_names:
 section .rodata
-BKO_NAME "__abs__"
-BKO_NAME "__add__"
-BKO_NAME "__aiter__"
-BKO_NAME "__and__"
-BKO_NAME "__anext__"
-BKO_NAME "__await__"
-BKO_NAME "__bool__"
-BKO_NAME "__buffer__"
-BKO_NAME "__call__"
-BKO_NAME "__del__"
-BKO_NAME "__delattr__"
-BKO_NAME "__delete__"
-BKO_NAME "__delitem__"
-BKO_NAME "__divmod__"
-BKO_NAME "__eq__"
-BKO_NAME "__float__"
-BKO_NAME "__floordiv__"
-BKO_NAME "__ge__"
-BKO_NAME "__get__"
-BKO_NAME "__getattribute__"
-BKO_NAME "__gt__"
-BKO_NAME "__hash__"
-BKO_NAME "__iadd__"
-BKO_NAME "__iand__"
-BKO_NAME "__ifloordiv__"
-BKO_NAME "__ilshift__"
-BKO_NAME "__imatmul__"
-BKO_NAME "__imod__"
-BKO_NAME "__imul__"
-BKO_NAME "__index__"
-BKO_NAME "__init__"
-BKO_NAME "__int__"
-BKO_NAME "__invert__"
-BKO_NAME "__ior__"
-BKO_NAME "__ipow__"
-BKO_NAME "__irshift__"
-BKO_NAME "__isub__"
-BKO_NAME "__iter__"
-BKO_NAME "__itruediv__"
-BKO_NAME "__ixor__"
-BKO_NAME "__le__"
-BKO_NAME "__len__"
-BKO_NAME "__lshift__"
-BKO_NAME "__lt__"
-BKO_NAME "__matmul__"
-BKO_NAME "__mod__"
-BKO_NAME "__mul__"
-BKO_NAME "__ne__"
-BKO_NAME "__neg__"
-BKO_NAME "__next__"
-BKO_NAME "__or__"
-BKO_NAME "__pos__"
-BKO_NAME "__pow__"
-BKO_NAME "__radd__"
-BKO_NAME "__rand__"
-BKO_NAME "__rdivmod__"
-BKO_NAME "__release_buffer__"
-BKO_NAME "__repr__"
-BKO_NAME "__rfloordiv__"
-BKO_NAME "__rlshift__"
-BKO_NAME "__rmatmul__"
-BKO_NAME "__rmod__"
-BKO_NAME "__rmul__"
-BKO_NAME "__ror__"
-BKO_NAME "__rpow__"
-BKO_NAME "__rrshift__"
-BKO_NAME "__rshift__"
-BKO_NAME "__rsub__"
-BKO_NAME "__rtruediv__"
-BKO_NAME "__rxor__"
-BKO_NAME "__set__"
-BKO_NAME "__setattr__"
-BKO_NAME "__setitem__"
-BKO_NAME "__str__"
-BKO_NAME "__sub__"
-BKO_NAME "__truediv__"
-BKO_NAME "__xor__"
+BKO_NAME "__abs__", WRAP_NONE
+BKO_NAME "__add__", WRAP_ONE
+BKO_NAME "__aiter__", WRAP_NONE
+BKO_NAME "__and__", WRAP_ONE
+BKO_NAME "__anext__", WRAP_NONE
+BKO_NAME "__await__", WRAP_NONE
+BKO_NAME "__bool__", WRAP_NONE
+BKO_NAME "__buffer__", WRAP_ONE_GAP
+BKO_NAME "__call__", WRAP_ANY
+BKO_NAME "__del__", WRAP_NONE
+BKO_NAME "__delattr__", WRAP_ONE
+BKO_NAME "__delete__", WRAP_ONE
+BKO_NAME "__delitem__", WRAP_ONE
+BKO_NAME "__divmod__", WRAP_ONE
+BKO_NAME "__eq__", WRAP_ONE
+BKO_NAME "__float__", WRAP_NONE
+BKO_NAME "__floordiv__", WRAP_ONE
+BKO_NAME "__ge__", WRAP_ONE
+BKO_NAME "__get__", WRAP_ONE_OR_TWO
+BKO_NAME "__getattribute__", WRAP_ONE
+BKO_NAME "__gt__", WRAP_ONE
+BKO_NAME "__hash__", WRAP_NONE
+BKO_NAME "__iadd__", WRAP_ONE
+BKO_NAME "__iand__", WRAP_ONE
+BKO_NAME "__ifloordiv__", WRAP_ONE
+BKO_NAME "__ilshift__", WRAP_ONE
+BKO_NAME "__imatmul__", WRAP_ONE
+BKO_NAME "__imod__", WRAP_ONE
+BKO_NAME "__imul__", WRAP_REPEAT
+BKO_NAME "__index__", WRAP_NONE
+BKO_NAME "__init__", WRAP_ANY
+BKO_NAME "__int__", WRAP_NONE
+BKO_NAME "__invert__", WRAP_NONE
+BKO_NAME "__ior__", WRAP_ONE
+BKO_NAME "__ipow__", WRAP_ONE_OR_TWO
+BKO_NAME "__irshift__", WRAP_ONE
+BKO_NAME "__isub__", WRAP_ONE
+BKO_NAME "__iter__", WRAP_NONE
+BKO_NAME "__itruediv__", WRAP_ONE
+BKO_NAME "__ixor__", WRAP_ONE
+BKO_NAME "__le__", WRAP_ONE
+BKO_NAME "__len__", WRAP_NONE
+BKO_NAME "__lshift__", WRAP_ONE
+BKO_NAME "__lt__", WRAP_ONE
+BKO_NAME "__matmul__", WRAP_ONE
+BKO_NAME "__mod__", WRAP_ONE
+BKO_NAME "__mul__", WRAP_REPEAT
+BKO_NAME "__ne__", WRAP_ONE
+BKO_NAME "__neg__", WRAP_NONE
+BKO_NAME "__next__", WRAP_NONE
+BKO_NAME "__or__", WRAP_ONE
+BKO_NAME "__pos__", WRAP_NONE
+BKO_NAME "__pow__", WRAP_ONE_OR_TWO
+BKO_NAME "__radd__", WRAP_ONE
+BKO_NAME "__rand__", WRAP_ONE
+BKO_NAME "__rdivmod__", WRAP_ONE
+BKO_NAME "__release_buffer__", WRAP_ONE_GAP
+BKO_NAME "__repr__", WRAP_NONE
+BKO_NAME "__rfloordiv__", WRAP_ONE
+BKO_NAME "__rlshift__", WRAP_ONE
+BKO_NAME "__rmatmul__", WRAP_ONE
+BKO_NAME "__rmod__", WRAP_ONE
+BKO_NAME "__rmul__", WRAP_REPEAT
+BKO_NAME "__ror__", WRAP_ONE
+BKO_NAME "__rpow__", WRAP_ONE_OR_TWO
+BKO_NAME "__rrshift__", WRAP_ONE
+BKO_NAME "__rshift__", WRAP_ONE
+BKO_NAME "__rsub__", WRAP_ONE
+BKO_NAME "__rtruediv__", WRAP_ONE
+BKO_NAME "__rxor__", WRAP_ONE
+BKO_NAME "__set__", WRAP_TWO
+BKO_NAME "__setattr__", WRAP_TWO
+BKO_NAME "__setitem__", WRAP_TWO
+BKO_NAME "__str__", WRAP_NONE
+BKO_NAME "__sub__", WRAP_ONE
+BKO_NAME "__truediv__", WRAP_ONE
+BKO_NAME "__xor__", WRAP_ONE
 section .data
     dq 0
 

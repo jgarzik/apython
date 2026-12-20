@@ -18,6 +18,7 @@
 %include "object.inc"
 
 extern dict_new
+extern add_method_to_dict_checked
 extern dict_add_builtin_func
 extern type_stamp_methods
 
@@ -80,14 +81,18 @@ DEF_FUNC iter_types_init, ITI_FRAME
     jz .iti_no_setstate
     mov rdi, [rbp - ITI_DICT]
     lea rsi, [rel mn___setstate__]
-    call dict_add_builtin_func
+    mov ecx, 2
+    mov r8d, 2
+    call add_method_to_dict_checked
 .iti_no_setstate:
     mov rdx, [rbx + ITER_ROW_HINT]
     test rdx, rdx
     jz .iti_no_hint
     mov rdi, [rbp - ITI_DICT]
     lea rsi, [rel mn___length_hint__]
-    call dict_add_builtin_func
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
 .iti_no_hint:
 
     ; The dict goes on the type, and then type_stamp_methods walks it to give
