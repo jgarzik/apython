@@ -2171,7 +2171,9 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; type letter is converted first, as CPython does.
     mov rdi, [r12 - FS_VALUE]
     extern float_to_f64
-    call float_to_f64
+    extern math_to_double
+    call math_to_double
+    ERR_M1 .ffb_too_large
     movq rdi, xmm0                      ; raw double bits
 
 .ffb_have_double:
@@ -2734,6 +2736,12 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov qword [r12 - FS_SIGNCH], 1
 
 .ffb_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+.ffb_too_large:
+    RET_NULL
     pop r12
     pop rbx
     leave
