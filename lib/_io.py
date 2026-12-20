@@ -740,6 +740,19 @@ del _IOBasePy, _RawIOBasePy, _BufferedIOBasePy, _TextIOBasePy, _abc
 
 # --- open -----------------------------------------------------------------
 
+def _kind(value):
+    """What an argument error calls the type of a value."""
+    return "None" if value is None else type(value).__name__
+
+
+def _check_text(value):
+    """Refuse a str that has no C string, as an argument that becomes one."""
+    value.encode("utf-8")
+    if "\x00" in value:
+        raise ValueError("embedded null character")
+
+
+
 def open(file, mode="r", buffering=-1, encoding=None, errors=None,
          newline=None, closefd=True, opener=None):
     """Open a file and return a stream.
@@ -749,6 +762,22 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
     binary -- a TextIOWrapper.  Every layer owns the one below it, so closing
     the top closes all of them.
     """
+    if not isinstance(mode, str):
+        raise TypeError("open() argument 'mode' must be str, not %s"
+                        % _kind(mode))
+    _check_text(mode)
+    buffering = _ssize(buffering)
+    if not -2**31 <= buffering < 2**31:
+        raise OverflowError("Python int too large to convert to C int")
+    for name, value in (("encoding", encoding), ("errors", errors),
+                        ("newline", newline)):
+        if value is not None:
+            if not isinstance(value, str):
+                raise TypeError("open() argument %r must be str or None, "
+                                "not %s" % (name, _kind(value)))
+            _check_text(value)
+    closefd = bool(closefd)
+
     if not isinstance(file, int):
         # Anything os.fspath() takes, which is what CPython's open() takes:
         # a str, a bytes, or an object with __fspath__.  The dunder is looked
@@ -770,18 +799,6 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
             raise TypeError(
                 "expected str, bytes or os.PathLike object, not %s"
                 % type(file).__name__)
-    if not isinstance(mode, str):
-        raise TypeError("open() argument 'mode' must be str, not %s"
-                        % type(mode).__name__)
-    if not isinstance(buffering, int):
-        raise TypeError("invalid buffering: %r" % buffering)
-    if not -2**31 <= buffering < 2**31:
-        raise OverflowError("Python int too large to convert to C int")
-    if encoding is not None and not isinstance(encoding, str):
-        raise TypeError("invalid encoding: %r" % encoding)
-    if errors is not None and not isinstance(errors, str):
-        raise TypeError("invalid errors: %r" % errors)
-
     modes = set(mode)
     if modes - set("axrwb+t") or len(mode) > len(modes):
         raise ValueError("invalid mode: %r" % mode)
@@ -822,7 +839,8 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
                 + (appending and "a" or "")
                 + (updating and "+" or ""))
 
-    if opener is None:
+    if opener is None or not closefd or isinstance(file, int):
+        # A descriptor needs no opener, and a name refuses closefd=False.
         raw = FileIO(file, raw_mode, closefd)
     else:
         # An opener is handed the path and the flags open() would have used,

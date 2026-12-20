@@ -112,7 +112,6 @@ sio_msg_closed:         db "I/O operation on closed file", 0
 sio_msg_str_prefix:     db "string argument expected, got '", 0
 sio_msg_nl_type:        db "newline must be str or None, not ", 0
 sio_msg_init_type:      db "initial_value must be str or None, not ", 0
-sio_msg_bad_nl:         db "illegal newline value", 0
 sio_msg_nonzero_seek:   db "Can't do nonzero cur-relative seeks", 0
 sio_msg_neg_pos:        db "position value cannot be negative", 0
 sio_msg_setstate_t:     db "StringIO.__setstate__ argument should be 4-tuple", 0
@@ -1333,8 +1332,10 @@ DEF_FUNC_LOCAL sio_parse_newline, 8 ; + 1 push = 16, 16-aligned
     ret
 .spn_badval:
     lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rel sio_msg_bad_nl]
-    call set_exception
+    CSTRING rsi, "illegal newline value: %R"
+    mov rdx, rbx
+    extern exc_format
+    call exc_format
     mov rax, -1
     pop rbx
     leave

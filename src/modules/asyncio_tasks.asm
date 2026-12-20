@@ -4,11 +4,12 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "value.inc"
+%include "clinic.inc"
 
-extern ap_strcmp
 extern async_call_method
 extern async_import
 extern builtin_func_new
+extern clinic_bind
 extern dict_del
 extern dict_get
 extern dict_new
@@ -18,6 +19,7 @@ extern set_exception
 extern set_new
 extern str_from_cstr_heap
 
+extern exc_format
 extern exc_RuntimeError_type
 extern exc_TypeError_type
 
@@ -43,14 +45,14 @@ DEF_FUNC async_tasks_init
     lea rdi, [rel async_eager_tasks_name]
     call async_publish_registry
     MODULE_ADD_FUNC_KW async_current_task, async_current_task_name
-    MODULE_ADD_FUNC async_enter_task, async_enter_task_name
-    MODULE_ADD_FUNC async_leave_task, async_leave_task_name
-    MODULE_ADD_FUNC async_swap_task, async_swap_task_name
+    MODULE_ADD_FUNC_KW async_enter_task, async_enter_task_name
+    MODULE_ADD_FUNC_KW async_leave_task, async_leave_task_name
+    MODULE_ADD_FUNC_KW async_swap_task, async_swap_task_name
     MODULE_ADD_FUNC async_scheduled_registry, async_scheduled_registry_name
-    MODULE_ADD_FUNC async_register_task, async_register_task_name
-    MODULE_ADD_FUNC async_unregister_task, async_unregister_task_name
-    MODULE_ADD_FUNC async_register_eager_task, async_register_eager_task_name
-    MODULE_ADD_FUNC async_unregister_eager_task, async_unregister_eager_task_name
+    MODULE_ADD_FUNC_KW async_register_task, async_register_task_name
+    MODULE_ADD_FUNC_KW async_unregister_task, async_unregister_task_name
+    MODULE_ADD_FUNC_KW async_register_eager_task, async_register_eager_task_name
+    MODULE_ADD_FUNC_KW async_unregister_eager_task, async_unregister_eager_task_name
     leave
     ret
 END_FUNC async_tasks_init
@@ -117,36 +119,13 @@ END_FUNC async_scheduled_registry
 ACT_LOOP  equ 8
 ACT_FRAME equ 16
 DEF_FUNC_LOCAL async_current_task, ACT_FRAME
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov qword [rbp - ACT_LOOP], 0
-    test rax, rax
-    jz .no_kw
-    mov rcx, [rax + PyTupleObject.ob_size]
-    cmp rcx, 1
-    ja .bad_kw
-    test rcx, rcx
-    jz .no_kw
-    cmp rsi, 1
-    jne .arity
-    mov rdx, [rdi]
-    mov [rbp - ACT_LOOP], rdx
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx]
-    lea rdi, [rdx + PyStrObject.data]
-    lea rsi, [rel async_kw_loop_name]
-    call ap_strcmp
-    test eax, eax
-    jnz .bad_kw
+    lea rdx, [rel async_current_task_spec]
+    lea rcx, [rbp - ACT_LOOP]
+    call clinic_bind
+    ERR_M1 .failed
     mov rsi, [rbp - ACT_LOOP]
-    jmp .have_loop_arg
-.no_kw:
-    cmp rsi, 1
-    ja .arity
     test rsi, rsi
     jz .running_loop
-    mov rsi, [rdi]
-.have_loop_arg:
     LOAD_NONE rax
     cmp rsi, rax
     jne .lookup
@@ -168,10 +147,6 @@ DEF_FUNC_LOCAL async_current_task, ACT_FRAME
     ret
 .no_loop:
     FAIL exc_RuntimeError_type, "no running event loop", .failed
-.bad_kw:
-    FAIL exc_TypeError_type, "current_task() got an unexpected keyword argument", .failed
-.arity:
-    FAIL exc_TypeError_type, "current_task() takes at most one argument", .failed
 .failed:
     RET_NULL
     leave
@@ -182,32 +157,33 @@ TASK_ENTER equ 0
 TASK_LEAVE equ 1
 TASK_SWAP equ 2
 
-%macro TASK_SWITCH 2
+%macro TASK_SWITCH 3
 ;; %1(args, nargs) -> None, or the previous task when swapping
 DEF_FUNC_BARE %1
     mov edx, %2
+    lea rcx, [rel %3]
     jmp async_task_switch
 END_FUNC %1
 %endmacro
-TASK_SWITCH async_enter_task, TASK_ENTER
-TASK_SWITCH async_leave_task, TASK_LEAVE
-TASK_SWITCH async_swap_task, TASK_SWAP
+TASK_SWITCH async_enter_task, TASK_ENTER, async_enter_task_spec
+TASK_SWITCH async_leave_task, TASK_LEAVE, async_leave_task_spec
+TASK_SWITCH async_swap_task, TASK_SWAP, async_swap_task_spec
 
-;; async_task_switch(args, nargs, mode) -> None or previous task
+;; async_task_switch(args, nargs, mode, rcx = the function's ClinicSpec)
+;;   -> None or previous task
 ;; Fails: 0
-ATS_LOOP  equ 8
-ATS_TASK  equ 16
+ATS_TASK  equ 8
+ATS_LOOP  equ 16                        ; the lowest of clinic_bind's two slots
 ATS_MODE  equ 24
 ATS_OLD   equ 32
 ATS_FRAME equ 32
 DEF_FUNC_LOCAL async_task_switch, ATS_FRAME
-    cmp rsi, 2
-    jne .arity
     mov [rbp - ATS_MODE], rdx
-    mov rsi, [rdi]
-    mov [rbp - ATS_LOOP], rsi
-    mov rax, [rdi + ARG1]
-    mov [rbp - ATS_TASK], rax
+    mov rdx, rcx
+    lea rcx, [rbp - ATS_LOOP]
+    call clinic_bind
+    ERR_M1 .failed
+    mov rsi, [rbp - ATS_LOOP]
     mov rdi, [rel async_current_tasks]
     call dict_get
     ERR_DICT_GET .failed
@@ -254,15 +230,21 @@ DEF_FUNC_LOCAL async_task_switch, ATS_FRAME
     XDECREF_V rdi, rcx
     jmp .failed
 .already_running:
-    mov rdi, [rbp - ATS_OLD]
-    XDECREF_V rdi, rcx
-    FAIL exc_RuntimeError_type, "Cannot enter into task while another task is being executed.", .failed
+    mov rdx, [rbp - ATS_TASK]
+    mov rcx, rax
+    CSTRING rsi, "Cannot enter into task %R while another task %R is being executed."
+    jmp .refuse
 .wrong_task:
+    mov rdx, [rbp - ATS_TASK]
+    LOAD_NONE rcx
+    test rax, rax
+    cmovnz rcx, rax
+    CSTRING rsi, "Leaving task %R does not match the current task %R."
+.refuse:
+    lea rdi, [rel exc_RuntimeError_type]
+    call exc_format
     mov rdi, [rbp - ATS_OLD]
     XDECREF_V rdi, rcx
-    FAIL exc_RuntimeError_type, "Leaving task does not match the current task.", .failed
-.arity:
-    FAIL exc_TypeError_type, "task bookkeeping requires a loop and a task", .failed
 .failed:
     RET_NULL
     leave
@@ -278,32 +260,37 @@ DEF_FUNC_LOCAL async_task_switch, ATS_FRAME
     jmp dict_del
 END_FUNC async_task_switch
 
-%macro TASK_REGISTER 3
+%macro TASK_REGISTER 4
 ;; %1(args, nargs) -> None
 ;; Fails: 0
 DEF_FUNC_BARE %1
     lea rdx, [rel %2]
     mov ecx, %3
+    lea r8, [rel %4]
     jmp async_task_registration
 END_FUNC %1
 %endmacro
-TASK_REGISTER async_register_task, async_add_name, 0
-TASK_REGISTER async_unregister_task, async_discard_name, 0
-TASK_REGISTER async_register_eager_task, async_add_name, 1
-TASK_REGISTER async_unregister_eager_task, async_discard_name, 1
+TASK_REGISTER async_register_task, async_add_name, 0, async_register_task_spec
+TASK_REGISTER async_unregister_task, async_discard_name, 0, async_unregister_task_spec
+TASK_REGISTER async_register_eager_task, async_add_name, 1, async_register_eager_task_spec
+TASK_REGISTER async_unregister_eager_task, async_discard_name, 1, async_unregister_eager_task_spec
 
-;; async_task_registration(args, nargs, method name, eager) -> None
+;; async_task_registration(args, nargs, method name, eager,
+;;   r8 = the function's ClinicSpec) -> None
 ;; Fails: 0
-ATR_ARGS   equ 8
+ATR_TASK   equ 8
 ATR_METHOD equ 16
-ATR_FRAME  equ 16
+ATR_EAGER  equ 24
+ATR_FRAME  equ 32
 DEF_FUNC_LOCAL async_task_registration, ATR_FRAME
-    cmp rsi, 1
-    jne .arity
-    mov [rbp - ATR_ARGS], rdi
     mov [rbp - ATR_METHOD], rdx
-    test ecx, ecx
-    jz .scheduled
+    mov [rbp - ATR_EAGER], rcx
+    mov rdx, r8
+    lea rcx, [rbp - ATR_TASK]
+    call clinic_bind
+    ERR_M1 .failed
+    cmp qword [rbp - ATR_EAGER], 0
+    je .scheduled
     mov rax, [rel async_eager_tasks]
     INCREF rax
     jmp .call
@@ -314,13 +301,11 @@ DEF_FUNC_LOCAL async_task_registration, ATR_FRAME
 .call:
     mov rdi, rax
     mov rsi, [rbp - ATR_METHOD]
-    mov rdx, [rbp - ATR_ARGS]
+    lea rdx, [rbp - ATR_TASK]
     mov ecx, 1
     call async_call_method      ; err: propagate as returned
     leave
     ret
-.arity:
-    FAIL exc_TypeError_type, "task registration takes one argument", .failed
 .failed:
     RET_NULL
     leave
@@ -343,4 +328,12 @@ async_add_name: db "add", 0
 async_discard_name: db "discard", 0
 async_weakref_name: db "weakref", 0
 async_weakset_name: db "WeakSet", 0
-async_kw_loop_name: db "loop", 0
+
+CLINIC_SPEC async_current_task_spec, "current_task", 0, 0, 1, 1, "loop"
+CLINIC_SPEC async_enter_task_spec, "_enter_task", 0, 2, 2, 2, "loop", "task"
+CLINIC_SPEC async_leave_task_spec, "_leave_task", 0, 2, 2, 2, "loop", "task"
+CLINIC_SPEC async_swap_task_spec, "_swap_current_task", 0, 2, 2, 2, "loop", "task"
+CLINIC_SPEC async_register_task_spec, "_register_task", 0, 1, 1, 1, "task"
+CLINIC_SPEC async_unregister_task_spec, "_unregister_task", 0, 1, 1, 1, "task"
+CLINIC_SPEC async_register_eager_task_spec, "_register_eager_task", 0, 1, 1, 1, "task"
+CLINIC_SPEC async_unregister_eager_task_spec, "_unregister_eager_task", 0, 1, 1, 1, "task"

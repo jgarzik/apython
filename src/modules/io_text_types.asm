@@ -160,8 +160,6 @@ tw_reconf_kwnames:
     dq tw_kw_encoding, tw_kw_errors, tw_kw_newline
     dq tw_kw_line_buf, tw_kw_write_thru, 0
 
-tw_msg_bad_nl_type:     db "illegal newline type", 0
-tw_msg_bad_nl_val:      db "illegal newline value", 0
 tw_msg_closed_read_t:   db "read from closed file", 0
 tw_msg_closed_op:       db "I/O operation on closed file.", 0
 tw_msg_closed_tell:     db "tell on closed file", 0
@@ -228,11 +226,15 @@ DEF_FUNC_LOCAL tw_parse_size_or_none, 8 ; + 1 push = 16, 16-aligned
 END_FUNC tw_parse_size_or_none
 
 ;; ============================================================================
-;; tw_parse_newline(rdi = nl_val) -> eax = TW_NL_* (0..4) or -1 on error
+;; tw_parse_newline(rdi = nl_val, rsi = the function named when it is refused)
+;;   -> eax = TW_NL_* (0..4) or -1 on error
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL tw_parse_newline, 8 ; + 1 push = 16, 16-aligned
+TPN_FUNC  equ 8
+TPN_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL tw_parse_newline, TPN_FRAME
     push rbx
+    mov [rbp - TPN_FUNC], rsi
     mov rbx, rdi
     IS_NONE rbx
     je .tpn_none
@@ -285,22 +287,49 @@ DEF_FUNC_LOCAL tw_parse_newline, 8 ; + 1 push = 16, 16-aligned
     leave
     ret
 .tpn_badtype:
+    mov rdx, [rbp - TPN_FUNC]
+    mov rcx, rbx
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel tw_msg_bad_nl_type]
-    call set_exception
-    mov rax, -1
-    pop rbx
-    leave
-    ret
+    CSTRING rsi, "%s() argument 'newline' must be str or None, not %T"
+    jmp .tpn_raise
 .tpn_badval:
+    mov rdx, rbx
     lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rel tw_msg_bad_nl_val]
-    call set_exception
+    CSTRING rsi, "illegal newline value: %S"
+.tpn_raise:
+    extern exc_format
+    call exc_format
     mov rax, -1
     pop rbx
     leave
     ret
 END_FUNC tw_parse_newline
+
+;; tw_ask_buffer(rdi = self, rsi = a method's name) -> rax = 1 when the
+;;   buffer's method answers with something true, else 0
+;; Fails: -1
+DEF_FUNC_LOCAL tw_ask_buffer
+    push rbx
+    push r12
+    mov rdi, [rdi + PyTextIOWrapperObject.t_buffer]
+    call buf_call_method_0
+    ERR_NULL .fail
+    mov r12, rax
+    mov rdi, rax
+    call obj_is_true            ; err: -1 is this one's too
+    movsxd rbx, eax
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    mov rax, rbx
+    jmp .out
+.fail:
+    mov rax, -1
+.out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tw_ask_buffer
 
 ;; ============================================================================
 ;; tw_configure_inner(rdi = self, rsi = enc_str, rdx = err_str, ecx = nl_mode,
@@ -385,32 +414,17 @@ DEF_FUNC_LOCAL tw_configure_inner, TCI_FRAME
     call tw_classify_encoding
     mov [rbx + PyTextIOWrapperObject.t_fast_enc], eax
 
-    ; If seekable and writable and buffer.tell() != 0, tell stateful encoder (BOM)
-    ; Fast encodings (utf-8/ascii/latin-1) are stateless -> skip tell() + encoder!
+    ; Somewhere into the buffer, an encoder is told to write no BOM.  The fast
+    ; encodings have none, but a new wrapper asks for the position all the same.
+    mov ecx, [rbx + PyTextIOWrapperObject.t_flags]
+    and ecx, TW_SEEKABLE | TW_WRITABLE
+    cmp ecx, TW_SEEKABLE | TW_WRITABLE
+    jne .tc_ok
     test eax, eax
+    jz .tc_tell
+    test dword [rbx + PyTextIOWrapperObject.t_flags], TW_OK
     jnz .tc_ok
-    test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
-    jz .tc_ok
-    mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
-    lea rsi, [rel im_n_writable]
-    call buf_call_method_0
-    ERR_NULL .tc_fail
-    mov rdi, rax
-    push rdi
-    sub rsp, 8
-    call obj_is_true            ; err: -1 checked below
-    mov rdx, rax
-    add rsp, 8
-    pop rdi
-    push rdx
-    sub rsp, 8
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rdx
-    cmp rdx, -1
-    je .tc_fail
-    test rdx, rdx
-    jz .tc_ok
+.tc_tell:
     mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
     lea rsi, [rel im_n_tell]
     call buf_call_method_0
@@ -431,6 +445,8 @@ DEF_FUNC_LOCAL tw_configure_inner, TCI_FRAME
     je .tc_fail
     test rdx, rdx
     jz .tc_ok
+    cmp dword [rbx + PyTextIOWrapperObject.t_fast_enc], 0
+    jne .tc_ok
     mov rdi, rbx
     call tw_get_encoder         ; err: ignore LookupError like lib/_io.py
     ERR_NULL .tc_clear_lookup
@@ -588,6 +604,7 @@ DEF_FUNC_LOCAL tw_init_fn, TWI_FRAME_A
     mov rdi, [rbp - TWI_KW_NL]
     test rdi, rdi
     jz .twi_nl_def
+    CSTRING rsi, "TextIOWrapper"
     call tw_parse_newline
     ERR_M1 .twi_fail
     mov [rbp - TWI_NL], rax
@@ -652,24 +669,25 @@ DEF_FUNC_LOCAL tw_init_fn, TWI_FRAME_A
     DECREF_V rdi, rcx
 
 .twi_probe_buf:
-    ; Check seekable and hasattr(buffer, "read1")
-    mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
+    ; Ask the buffer what it can do, in CPython's order.
+    and dword [rbx + PyTextIOWrapperObject.t_flags], ~(TW_SEEKABLE | TW_TELLING | TW_HAS_READ1 | TW_HAS_READ | TW_WRITABLE)
+    mov rdi, rbx
+    lea rsi, [rel im_n_readable]
+    call tw_ask_buffer
+    ERR_M1 .twi_fail_drop_cfg
+    mov rdi, rbx
+    lea rsi, [rel im_n_writable]
+    call tw_ask_buffer
+    ERR_M1 .twi_fail_drop_cfg
+    test eax, eax
+    jz .twi_ask_seekable
+    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_WRITABLE
+.twi_ask_seekable:
+    mov rdi, rbx
     lea rsi, [rel im_n_seekable]
-    call buf_call_method_0
-    ERR_NULL .twi_fail_drop_cfg
-    mov r12, rax
-    mov rdi, r12
-    call obj_is_true            ; err: -1 checked below
-    push rax
-    sub rsp, 8
-    mov rdi, r12
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
-    cmp rax, -1
-    je .twi_fail_drop_cfg
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~(TW_SEEKABLE | TW_TELLING | TW_HAS_READ1 | TW_HAS_READ)
-    test rax, rax
+    call tw_ask_buffer
+    ERR_M1 .twi_fail_drop_cfg
+    test eax, eax
     jz .twi_chk_read1
     or dword [rbx + PyTextIOWrapperObject.t_flags], (TW_SEEKABLE | TW_TELLING)
 
@@ -838,6 +856,7 @@ DEF_FUNC_LOCAL tw_reconfigure_fn, TWR_FRAME
     mov rdi, [rbp - TWR_KW_NL]
     test rdi, rdi
     jz .twr_keep_nl_mode
+    CSTRING rsi, "reconfigure"
     call tw_parse_newline
     ERR_M1 .twr_fail
     mov [rbp - TWR_NL], rax

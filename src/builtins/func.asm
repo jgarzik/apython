@@ -13,6 +13,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "builtindoc.inc"
+%include "opcodes.inc"
 
 extern type_short_name
 extern ap_strcmp
@@ -39,6 +40,7 @@ extern builtin_func_type
 extern method_descriptor_type
 extern wrapper_descriptor_type
 extern exc_TypeError_type
+extern exc_format
 extern obj_decref
 extern set_exception
 extern str_from_cstr
@@ -523,6 +525,16 @@ DEF_FUNC builtin_check_required, BCR_FRAME
     mov [rbp - BCR_NPOS], rsi
     mov [rbp - BCR_KW], rdx
     mov qword [rbp - BCR_POS], 0
+    test rdx, rdx
+    jz .names
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    jne .names
+    add rsi, [rdx + PyTupleObject.ob_size]
+    mov edx, 1
+    call pywrap_check_keywords
+    ERR_M1 .done
+    mov rdi, [rbp - BCR_SELF]
+.names:
     call builtin_arity_row
     mov rbx, [rax + BuiltinDoc.required]
 .name:
@@ -576,7 +588,6 @@ DEF_FUNC builtin_check_required, BCR_FRAME
     mov r8, [rbp - BCR_POS]
     lea rdi, [rel exc_TypeError_type]
     CSTRING rsi, "%S() missing required argument '%S' (pos %d)"
-    extern exc_format
     call exc_format
     mov rdi, rbx
     call obj_decref
@@ -818,14 +829,164 @@ END_FUNC bound_builtin_new
 ;;   the Python function it wraps returns
 ;; Fails: 0
 ;; ============================================================================
+PWC_ARGS  equ 8
+PWC_NARGS equ 16
+PWC_SELF  equ 24
+PWC_FRAME equ 32
 DEF_FUNC_BARE_LOCAL pywrap_call
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .keywords
     xchg rdi, rdx
     xchg rsi, rdx
+.call:
     mov rdi, [rdi + PyBuiltinObject.func_self]
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     jmp rax
+.keywords:
+    push rbp
+    mov rbp, rsp
+    sub rsp, PWC_FRAME
+    mov [rbp - PWC_ARGS], rdi
+    mov [rbp - PWC_NARGS], rsi
+    mov [rbp - PWC_SELF], rdx
+    mov rdi, rdx
+    xor edx, edx
+    call pywrap_check_keywords
+    ERR_M1 .refused
+    mov rdi, [rbp - PWC_SELF]
+    mov rsi, [rbp - PWC_ARGS]
+    mov rdx, [rbp - PWC_NARGS]
+    leave
+    jmp .call
+.refused:
+    RET_NULL
+    mov [gs:ThreadState.kw_names_pending], rax
+    leave
+    ret
 END_FUNC pywrap_call
+
+;; ============================================================================
+;; pywrap_check_keywords(rdi = the PyBuiltinObject, rsi = nargs, keyword values
+;;   included, edx = 1 to check no more than that count) -> rax = 0, the
+;;   function takes the keywords pending
+;; Fails: -1, worded as Argument Clinic does
+;; ============================================================================
+PCK_NARGS equ 8
+PCK_NPOS  equ 16
+PCK_TOTAL equ 24                        ; how many parameters it has
+PCK_FIRST equ 32                        ; the first one that has a name
+PCK_UNKNOWN equ 40                      ; the first keyword it has not, or -1
+PCK_FRAME equ 48                        ; + 4 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL pywrap_check_keywords, PCK_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov [rbp - PCK_NARGS], rsi
+    sub rsi, [r12 + PyTupleObject.ob_size]
+    mov [rbp - PCK_NPOS], rsi
+    mov rax, [rbx + PyBuiltinObject.func_self]
+    mov r13, [rax + PyFuncObject.func_code]
+    test dword [r13 + PyCodeObject.co_flags], CO_VARKEYWORDS | CO_VARARGS
+    jnz .fits                           ; what it takes, it says itself
+    mov eax, [r13 + PyCodeObject.co_posonlyargcount]
+    mov [rbp - PCK_FIRST], rax
+    mov eax, [r13 + PyCodeObject.co_argcount]
+    add eax, [r13 + PyCodeObject.co_kwonlyargcount]
+    mov [rbp - PCK_TOTAL], rax
+    cmp [rbp - PCK_NARGS], rax
+    jg .too_many
+    test edx, edx
+    jnz .fits
+
+    mov qword [rbp - PCK_UNKNOWN], -1
+    mov r14, [r12 + PyTupleObject.ob_size]      ; which keyword, last first
+.keyword:
+    dec r14
+    js .checked
+    mov rdi, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rdi + r14*8]
+    call .parameter
+    cmp rax, [rbp - PCK_NPOS]
+    jl .twice
+    cmp rax, [rbp - PCK_TOTAL]
+    jl .keyword
+    mov [rbp - PCK_UNKNOWN], r14
+    jmp .keyword
+.checked:
+    mov r14, [rbp - PCK_UNKNOWN]
+    test r14, r14
+    jns .unknown
+.fits:
+    xor eax, eax
+.out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+    ; rdi = a keyword -> rax = the index of the parameter, or their number
+.parameter:
+    mov r8, [rbp - PCK_FIRST]
+    mov r9, [r13 + PyCodeObject.co_localsplusnames]
+    mov r9, [r9 + PyTupleObject.ob_item]
+.compare:
+    cmp r8, [rbp - PCK_TOTAL]
+    jge .compared
+    mov rsi, [r9 + r8*8]
+    mov rcx, [rdi + PyStrObject.ob_size]
+    cmp rcx, [rsi + PyStrObject.ob_size]
+    jne .differs
+    mov rdx, rdi
+    add rdi, PyStrObject.data
+    add rsi, PyStrObject.data
+    repe cmpsb
+    mov rdi, rdx
+    je .compared
+.differs:
+    inc r8
+    jmp .compare
+.compared:
+    mov rax, r8
+    ret
+
+.unknown:
+    mov rdx, [r12 + PyTupleObject.ob_item]
+    mov rdx, [rdx + r14*8]
+    mov rcx, [rbx + PyBuiltinObject.func_name]
+    CSTRING rsi, "'%S' is an invalid keyword argument for %S()"
+    jmp .raise
+.twice:
+    mov rcx, [r12 + PyTupleObject.ob_item]
+    mov rcx, [rcx + r14*8]
+    mov rdx, [rbx + PyBuiltinObject.func_name]
+    lea r8, [rax + 1]
+    CSTRING rsi, "argument for %S() given by name ('%S') and position (%d)"
+    jmp .raise
+.too_many:
+    mov rdx, [rbx + PyBuiltinObject.func_name]
+    mov rcx, rax
+    CSTRING r8, "s"
+    cmp rcx, 1
+    jne .plural
+    CSTRING r8, ""
+.plural:
+    mov r9, [rbp - PCK_NARGS]
+    CSTRING rsi, "%S() takes at most %d argument%s (%d given)"
+    cmp qword [rbp - PCK_NPOS], 0
+    jne .raise
+    CSTRING rsi, "%S() takes at most %d keyword argument%s (%d given)"
+.raise:
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    mov rax, -1
+    jmp .out
+END_FUNC pywrap_check_keywords
 
 ;; ============================================================================
 ;; builtin_pywrap_new(rdi = PyObject *pyfunc, rsi = PyStrObject *modname,
