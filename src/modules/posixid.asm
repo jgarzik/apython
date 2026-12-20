@@ -26,6 +26,7 @@
 %include "posixpath.inc"
 %include "audit.inc"
 
+extern obj_as_c_long
 extern mem_fits
 extern audit_emit_typed
 %include "syscall.inc"
@@ -2617,16 +2618,16 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     jne .pesp_type
     mov rcx, [rdi + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    call obj_as_index
-    ERR_M1 .pesp_fail
+    call obj_as_c_long          ; err: rdx is negative then
+    test rdx, rdx
+    js .pesp_fail
     movsxd rcx, eax
     cmp rax, rcx
     jne .pesp_ovf
-    xor edx, edx
     leave
     ret
 .pesp_ovf:
-    SET_EXC exc_OverflowError_type, "signed integer is greater than maximum"
+    SET_EXC exc_OverflowError_type, "sched_priority out of range"
     jmp .pesp_fail
 .pesp_type:
     SET_EXC exc_TypeError_type, "param must be a sched_param object"

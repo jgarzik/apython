@@ -29,7 +29,7 @@ extern dt_dealloc
 extern dt_format_arg
 extern dt_from_state
 extern dt_hash
-extern dt_int
+extern obj_as_c_int
 extern dt_ints
 extern dt_load
 extern dt_make
@@ -544,7 +544,7 @@ DEF_FUNC_LOCAL time_reduce_ex, TRX_FRAME
     call dt_count_args
     ERR_M1 .fail
     mov rdi, [rbx + ARG1]
-    call dt_int                 ; err: rdx is negative then
+    call obj_as_c_int                 ; err: rdx is negative then
     test rdx, rdx
     js .fail
     mov edx, eax

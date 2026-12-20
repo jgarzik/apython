@@ -9,6 +9,7 @@
 %include "clinic.inc"
 %include "datetime.inc"
 
+extern obj_as_c_int
 extern int_type
 extern clinic_bind
 extern ap_strcmp
@@ -605,30 +606,6 @@ DEF_FUNC dt_make_like, DML_FRAME
     jmp dt_make
 END_FUNC dt_make_like
 
-;; dt_int(rdi = Value) -> rax = it as a C int, rdx = 0
-;; Fails: rdx = -1
-DEF_FUNC dt_int
-    call obj_as_c_long          ; err: rdx is negative then
-    test rdx, rdx
-    js .out
-    movsxd rcx, eax
-    cmp rcx, rax
-    jne .range
-.out:
-    leave
-    ret
-.range:
-    test rax, rax
-    js .small
-    FAIL exc_OverflowError_type, "signed integer is greater than maximum", .fail
-.small:
-    SET_EXC exc_OverflowError_type, "signed integer is less than minimum"
-.fail:
-    mov rdx, -1
-    leave
-    ret
-END_FUNC dt_int
-
 ;; dt_ints(rdi = Values, 0 for one not given, rsi = where the integers go,
 ;;         edx = how many) -> rax = 0; one not given is left as it was
 ;; Fails: -1
@@ -645,7 +622,7 @@ DEF_FUNC dt_ints
     mov rdi, [rbx + r14*8]
     test rdi, rdi
     jz .skip
-    call dt_int                 ; err: rdx is negative then
+    call obj_as_c_int                 ; err: rdx is negative then
     test rdx, rdx
     js .fail
     mov [r12 + r14*8], rax

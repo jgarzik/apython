@@ -1959,6 +1959,32 @@ DEF_FUNC obj_as_c_long
 END_FUNC obj_as_c_long
 
 ;; ============================================================================
+;; obj_as_c_int(rdi = Value) -> rax = it as a C int, rdx = 0
+;; Fails: rdx = -1
+;; ============================================================================
+DEF_FUNC obj_as_c_int
+    call obj_as_c_long          ; err: rdx is negative then
+    test rdx, rdx
+    js .out
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .range
+.out:
+    leave
+    ret
+.range:
+    test rax, rax
+    js .small
+    FAIL exc_OverflowError_type, "signed integer is greater than maximum", .fail
+.small:
+    SET_EXC exc_OverflowError_type, "signed integer is less than minimum"
+.fail:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC obj_as_c_int
+
+;; ============================================================================
 ;; member_store_int(rdi = where, rsi = a Value, or 0 to delete) -> rax = 0
 ;; Fails: -1
 ;; The store half of MD_INT, CPython's T_INT.

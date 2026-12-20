@@ -26,7 +26,7 @@ extern dt_compared
 extern dt_count_args
 extern dt_dealloc
 extern dt_from_state
-extern dt_int
+extern obj_as_c_int
 extern dt_ints
 extern dt_iso_to_ymd
 extern dt_iso_week1
@@ -257,7 +257,7 @@ DEF_FUNC_LOCAL date_fromordinal, DFO_FRAME
     call dt_count_args
     ERR_M1 .fail
     mov rdi, [rbx + ARG1]
-    call dt_int                 ; err: rdx is negative then
+    call obj_as_c_int                 ; err: rdx is negative then
     test rdx, rdx
     js .fail
     test eax, eax
