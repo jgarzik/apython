@@ -2153,8 +2153,8 @@ DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     ; CPython's module.__init__ leaves these three in the dict as None, and
     ; sorted(m.__dict__) is how a test notices they are missing.  A module the
     ; import system builds gets real ones written over these.
-    MTN_SET_NONE mtn_loader_key
     MTN_SET_NONE mtn_package_key
+    MTN_SET_NONE mtn_loader_key
     MTN_SET_NONE mtn_spec_key
     mov rax, [rbp - MTN_MOD]
     leave
@@ -2349,8 +2349,8 @@ DEF_FUNC module_method_init, MMI_FRAME
 .mmi_no_doc:
     MMI_SET_NONE mod_doc_key
 .mmi_rest:
-    MMI_SET_NONE mtn_loader_key
     MMI_SET_NONE mtn_package_key
+    MMI_SET_NONE mtn_loader_key
     MMI_SET_NONE mtn_spec_key
 
     LOAD_NONE rax

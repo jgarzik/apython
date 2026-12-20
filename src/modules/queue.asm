@@ -1045,7 +1045,7 @@ simplequeue_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict (set in queue_module_create)
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC ; tp_flags
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC | TYPE_FLAG_OPAQUE ; tp_flags
     dq 0                                ; tp_bases
     dq sq_traverse                      ; tp_traverse
     dq sq_clear_slot                    ; tp_clear
