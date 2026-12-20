@@ -224,6 +224,7 @@ def exec_dynamic(mod):
 
 
 def _override_multi_interp_extensions_check(override):
+    _index(override)
     return 0
 
 

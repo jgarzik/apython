@@ -141,6 +141,9 @@ def __create_codec(capsule, /):
 
 class _Stateful:
     def __init__(self, errors="strict"):
+        if not isinstance(errors, str):
+            raise TypeError("%s() argument 1 must be str, not %s"
+                            % (self._kind, type(errors).__name__))
         codec = getattr(self, "codec", None)
         if not isinstance(codec, _Codec):
             raise AttributeError("codec is not defined")
@@ -162,6 +165,7 @@ class _Stateful:
 
 class MultibyteIncrementalEncoder(_Stateful):
     _empty = ""
+    _kind = "IncrementalEncoder"
 
     def encode(self, input, final=False):
         if not isinstance(input, str):
@@ -189,6 +193,7 @@ class MultibyteIncrementalEncoder(_Stateful):
 
 class MultibyteIncrementalDecoder(_Stateful):
     _empty = b""
+    _kind = "IncrementalDecoder"
 
     def reset(self):
         self._pending = b""

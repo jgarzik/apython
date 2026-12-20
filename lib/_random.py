@@ -49,6 +49,8 @@ class Random:
         newarg=None)` then constructs with a keyword this knows nothing
         about.
         """
+        if cls is Random and (args or kwargs):
+            raise TypeError("Random() requires 0 or 1 argument")
         self = super().__new__(cls)
         self._h = _core.new()
         self._gauss_next = None

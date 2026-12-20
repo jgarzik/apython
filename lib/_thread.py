@@ -190,6 +190,8 @@ def _excepthook(args):
     threading imports this in preference to a pure-Python fallback. A
     SystemExit is silent, as it is in CPython.
     """
+    if type(args) is not _ExceptHookArgs:
+        raise TypeError("_thread.excepthook argument type must be ExceptHookArgs")
     if args.exc_type is SystemExit:
         return
     stderr = getattr(_sys, "stderr", None)

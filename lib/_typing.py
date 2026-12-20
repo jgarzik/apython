@@ -57,6 +57,9 @@ class TypeVar:
 
     def __init__(self, name, *constraints, bound=None, covariant=False,
                  contravariant=False, infer_variance=False):
+        if not isinstance(name, str):
+            raise TypeError("typevar() argument 'name' must be str, not %s"
+                            % (type(name).__name__,))
         if covariant and contravariant:
             raise ValueError("Bivariant type variables are not supported.")
         if infer_variance and (covariant or contravariant):
@@ -277,6 +280,9 @@ scope can be pickled.
 
     def __init__(self, name, *, bound=None, covariant=False,
                  contravariant=False, infer_variance=False):
+        if not isinstance(name, str):
+            raise TypeError("paramspec() argument 'name' must be str, not %s"
+                            % (type(name).__name__,))
         if covariant and contravariant:
             raise ValueError("Bivariant type variables are not supported.")
         if infer_variance and (covariant or contravariant):
@@ -374,6 +380,9 @@ class TypeVarTuple:
         raise TypeError("Cannot subclass an instance of TypeVarTuple")
 
     def __init__(self, name):
+        if not isinstance(name, str):
+            raise TypeError("typevartuple() argument 'name' must be str, not %s"
+                            % (type(name).__name__,))
         self._name = name
         def_mod = _caller()
         if def_mod != "typing":

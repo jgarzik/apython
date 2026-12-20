@@ -219,7 +219,8 @@ END_FUNC curses_check_err
 ;; curses_req_init() -> eax = 1 ok, 0 with _curses.error pending
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL curses_req_init, 0
+global curses_req_init
+DEF_FUNC curses_req_init, 0
     cmp dword [rel curses_initialised], 0
     jne .ok
     CSTRING rdi, "must call initscr() first"
@@ -709,16 +710,29 @@ DEF_FUNC_LOCAL cur_setupterm, CST_FRAME
     ERR_NULL .fail
     mov rbx, rax
 .have_term:
-    ; fd: default 1 (stdout) if omitted or -1
-    mov esi, 1
+    ; fd: sys.stdout's when it is omitted or -1
     mov rdi, [rbp - CST_KW1]
     test rdi, rdi
-    jz .do_call
+    jz .stdout
     call curses_int_arg
     ERR_M1 .fail
-    mov esi, 1
+    mov esi, eax
     cmp eax, -1
-    je .do_call
+    jne .do_call
+.stdout:
+    extern print_sink_resolve
+    call print_sink_resolve
+    test rax, rax
+    jz .no_stdout
+    mov [rbp - CST_KW1], rax
+    mov rdi, rax
+    extern posix_fildes_arg
+    call posix_fildes_arg       ; err: -1 checked once the stream is released
+    mov rdi, [rbp - CST_KW1]
+    mov [rbp - CST_KW1], rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - CST_KW1]
+    ERR_M1 .fail
     mov esi, eax
 .do_call:
     mov rdi, rbx
@@ -746,6 +760,10 @@ DEF_FUNC_LOCAL cur_setupterm, CST_FRAME
     pop rbx
     leave
     ret
+.no_stdout:
+    CSTRING rdi, "lost sys.stdout"
+    call curses_raise_err               ; err: returns 0
+    jmp .fail
 .too_many:
     FAIL exc_TypeError_type, "setupterm() takes at most 2 arguments", .fail
 .dup:
@@ -977,12 +995,14 @@ END_FUNC cur_%1
 %endmacro
 
 ;; Macro for 0-arg functions returning 1-byte bytes (erasechar, killchar)
-%macro DEF_CUR_CHAR0 2
+%macro DEF_CUR_CHAR0 3                  ; %3 = 1 when it needs initscr()
 ;; cur_%1(rdi = args, rsi = nargs) -> bytes or 0
 DEF_FUNC_LOCAL cur_%1, 16
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
+%if %3 == 1
     call curses_req_init
     ERR_NULL .fail
+%endif
     call %2 wrt ..plt
     mov byte [rbp - CF_S8], al
     lea rdi, [rbp - CF_S8]
@@ -1083,13 +1103,15 @@ DEF_FUNC_LOCAL cur_%1, 8
     push rbx
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
     mov rbx, [rdi]
+    mov rdi, rbx
+    call curses_int_arg
+    ERR_M1 .fail
+    mov rbx, rax
 %if %3 == 1
     call curses_req_init
     ERR_NULL .fail
 %endif
-    mov rdi, rbx
-    call curses_int_arg
-    ERR_M1 .fail
+    mov rax, rbx
     mov edi, eax
     call %2 wrt ..plt
     mov edi, eax
@@ -1137,8 +1159,8 @@ DEF_CUR_BOOL0 isendwin, isendwin, 1
 DEF_CUR_INT0 baudrate, baudrate, 1
 DEF_CUR_INT0 termattrs, termattrs, 1
 
-DEF_CUR_CHAR0 erasechar, erasechar
-DEF_CUR_CHAR0 killchar, killchar
+DEF_CUR_CHAR0 erasechar, erasechar, 1
+DEF_CUR_CHAR0 killchar, killchar, 0
 
 DEF_CUR_BYTES0 longname, longname, 1
 DEF_CUR_BYTES0 termname, termname, 2
@@ -1153,20 +1175,9 @@ DEF_CUR_INT1_VOID set_tabsize, set_tabsize, 0
 DEF_FUNC_LOCAL cur_noqiflush, 8
     push rbx
     NO_KEYWORDS_RET "noqiflush() takes no keyword arguments", .fail
-    mov rbx, rdi
-    test rsi, rsi
-    jz .off
-    mov rdi, [rbx]
-    call obj_is_true
-    ERR_M1 .fail
-    test eax, eax
-    jz .on
-.off:
+    call curses_req_init
+    ERR_NULL .fail
     call noqiflush wrt ..plt
-    jmp .ok
-.on:
-    call qiflush wrt ..plt
-.ok:
     LOAD_NONE rax
     INCREF rax
     pop rbx
@@ -1216,11 +1227,13 @@ DEF_FUNC_LOCAL cur_curs_set, 8
     push rbx
     NO_KEYWORDS_RET "curs_set() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_init
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_int_arg
     ERR_M1 .fail
+    mov rbx, rax
+    call curses_req_init
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     call curs_set wrt ..plt
     cmp eax, ERR_VAL
@@ -1316,11 +1329,13 @@ DEF_FUNC_LOCAL cur_has_key, 8
     push rbx
     NO_KEYWORDS_RET "has_key() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_init
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_int_arg
     ERR_M1 .fail
+    mov rbx, rax
+    call curses_req_init
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     call has_key wrt ..plt
     test eax, eax
@@ -1510,11 +1525,13 @@ DEF_FUNC_LOCAL cur_color_pair, 8
     push rbx
     NO_KEYWORDS_RET "color_pair() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_color
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_int_arg
     ERR_M1 .fail
+    mov rbx, rax
+    call curses_req_color
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     call COLOR_PAIR wrt ..plt
     mov edi, eax
@@ -1534,11 +1551,13 @@ DEF_FUNC_LOCAL cur_pair_number, 8
     push rbx
     NO_KEYWORDS_RET "pair_number() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_color
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_int_arg
     ERR_M1 .fail
+    mov rbx, rax
+    call curses_req_color
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     call PAIR_NUMBER wrt ..plt
     movsxd rdi, eax
@@ -1675,8 +1694,6 @@ DEF_FUNC_LOCAL cur_color_content, CCC_FRAME
     push rbx
     NO_KEYWORDS_RET "color_content() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_color
-    ERR_NULL .fail
     mov rdi, rbx
     xor esi, esi
     movsxd rdx, dword [rel COLORS]
@@ -1685,6 +1702,10 @@ DEF_FUNC_LOCAL cur_color_content, CCC_FRAME
     call curses_int_in_range
     test edx, edx
     jnz .fail
+    mov rbx, rax
+    call curses_req_color
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     lea rsi, [rbp - CCC_R]
     lea rdx, [rbp - CCC_G]
@@ -1730,8 +1751,6 @@ DEF_FUNC_LOCAL cur_pair_content, CPC_FRAME
     push rbx
     NO_KEYWORDS_RET "pair_content() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_color
-    ERR_NULL .fail
     mov rdi, rbx
     xor esi, esi
     movsxd rdx, dword [rel COLOR_PAIRS]
@@ -1740,6 +1759,10 @@ DEF_FUNC_LOCAL cur_pair_content, CPC_FRAME
     call curses_int_in_range
     test edx, edx
     jnz .fail
+    mov rbx, rax
+    call curses_req_color
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     lea rsi, [rbp - CPC_FG]
     lea rdx, [rbp - CPC_BG]
@@ -1988,12 +2011,13 @@ DEF_FUNC_LOCAL cur_tigetflag, 8
     push rbx
     NO_KEYWORDS_RET "tigetflag() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_setupterm
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_bytes_or_str
     ERR_NULL .fail
-    mov rdi, rax
+    mov rbx, rax
+    call curses_req_setupterm
+    ERR_NULL .fail
+    mov rdi, rbx
     call tigetflag wrt ..plt
     movsxd rdi, eax
     call val_from_i64
@@ -2012,12 +2036,13 @@ DEF_FUNC_LOCAL cur_tigetnum, 8
     push rbx
     NO_KEYWORDS_RET "tigetnum() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_setupterm
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_bytes_or_str
     ERR_NULL .fail
-    mov rdi, rax
+    mov rbx, rax
+    call curses_req_setupterm
+    ERR_NULL .fail
+    mov rdi, rbx
     call tigetnum wrt ..plt
     movsxd rdi, eax
     call val_from_i64
@@ -2036,12 +2061,13 @@ DEF_FUNC_LOCAL cur_tigetstr, 8
     push rbx
     NO_KEYWORDS_RET "tigetstr() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_setupterm
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_bytes_or_str
     ERR_NULL .fail
-    mov rdi, rax
+    mov rbx, rax
+    call curses_req_setupterm
+    ERR_NULL .fail
+    mov rdi, rbx
     call tigetstr wrt ..plt
     test rax, rax
     jz .ret_none
@@ -2173,12 +2199,13 @@ DEF_FUNC_LOCAL cur_putp, 8
     push rbx
     NO_KEYWORDS_RET "putp() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_setupterm
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_bytes_or_str
     ERR_NULL .fail
-    mov rdi, rax
+    mov rbx, rax
+    call curses_req_setupterm
+    ERR_NULL .fail
+    mov rdi, rbx
     call putp wrt ..plt
     mov edi, eax
     call curses_check_err               ; err: returned directly
@@ -2200,11 +2227,13 @@ DEF_FUNC_LOCAL cur_mousemask, CMM_FRAME
     push rbx
     NO_KEYWORDS_RET "mousemask() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_init
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_int_arg
     ERR_M1 .fail
+    mov rbx, rax
+    call curses_req_init
+    ERR_NULL .fail
+    mov rax, rbx
     mov qword [rbp - CMM_OLD], 0
     mov edi, eax
     lea rsi, [rbp - CMM_OLD]
@@ -2239,11 +2268,13 @@ DEF_FUNC_LOCAL cur_mouseinterval, 8
     push rbx
     NO_KEYWORDS_RET "mouseinterval() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    call curses_req_init
-    ERR_NULL .fail
     mov rdi, rbx
     call curses_int_arg
     ERR_M1 .fail
+    mov rbx, rax
+    call curses_req_init
+    ERR_NULL .fail
+    mov rax, rbx
     mov edi, eax
     call mouseinterval wrt ..plt
     movsxd rdi, eax
@@ -2926,7 +2957,7 @@ cur_func_table:
     CUR_FN nocbreak,                    cur_nocbreak,                    0, 0
     CUR_FN noecho,                      cur_noecho,                      0, 0
     CUR_FN nonl,                        cur_nonl,                        0, 0
-    CUR_FN noqiflush,                   cur_noqiflush,                   0, 1
+    CUR_FN noqiflush,                   cur_noqiflush,                   0, 0
     CUR_FN noraw,                       cur_noraw,                       0, 0
     CUR_FN pair_content,                cur_pair_content,                1, 1
     CUR_FN pair_number,                 cur_pair_number,                 1, 1

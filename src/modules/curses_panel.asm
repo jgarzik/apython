@@ -59,6 +59,7 @@ extern replace_panel
 extern show_panel
 extern top_panel
 extern update_panels
+extern curses_req_init
 
 CURSES_WIN_PTR equ PyObject_size        ; +24: WINDOW*
 
@@ -297,6 +298,8 @@ END_FUNC cp_new_panel
 ;; cp_top_panel(rdi = args, rsi = nargs) -> panel or None
 DEF_FUNC_LOCAL cp_top_panel, 0
     NO_KEYWORDS_RET "top_panel() takes no keyword arguments", .fail
+    call curses_req_init
+    ERR_NULL .fail
     xor edi, edi
     call panel_below wrt ..plt
     mov rdi, rax
@@ -312,6 +315,8 @@ END_FUNC cp_top_panel
 ;; cp_bottom_panel(rdi = args, rsi = nargs) -> panel or None
 DEF_FUNC_LOCAL cp_bottom_panel, 0
     NO_KEYWORDS_RET "bottom_panel() takes no keyword arguments", .fail
+    call curses_req_init
+    ERR_NULL .fail
     xor edi, edi
     call panel_above wrt ..plt
     mov rdi, rax
@@ -327,6 +332,8 @@ END_FUNC cp_bottom_panel
 ;; cp_update_panels(rdi = args, rsi = nargs) -> None
 DEF_FUNC_LOCAL cp_update_panels, 0
     NO_KEYWORDS_RET "update_panels() takes no keyword arguments", .fail
+    call curses_req_init
+    ERR_NULL .fail
     call update_panels wrt ..plt
     LOAD_NONE rax
     INCREF rax

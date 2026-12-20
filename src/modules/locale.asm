@@ -1378,8 +1378,6 @@ END_FUNC loc_dcgettext_fn
 DEF_FUNC_LOCAL loc_textdomain_fn, 16
     NO_KEYWORDS_RET "textdomain() takes no keyword arguments", .fail
     xor eax, eax
-    test rsi, rsi
-    jz .do_call
     mov rdi, [rdi]
     LOAD_NONE rcx
     cmp rdi, rcx
@@ -1718,7 +1716,7 @@ DEF_FUNC locale_module_create, LMC_FRAME
     mov rdi, r12
     CSTRING rsi, "textdomain"
     lea rdx, [rel loc_textdomain_fn]
-    xor ecx, ecx
+    mov ecx, 1
     mov r8d, 1
     call loc_add_func
 

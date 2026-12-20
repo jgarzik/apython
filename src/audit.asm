@@ -611,14 +611,7 @@ DEF_FUNC sys_addaudithook_fn, SAA_FRAME
     NO_KEYWORDS_RET "addaudithook() takes no keyword arguments", .saa_fail
     cmp rsi, 1
     jne .saa_arity
-    V_TEST_INT_M [rdi], r11
-    jae .saa_not_call
-    V_TEST_PTR_M [rdi], r11
-    ja .saa_not_call
-    mov rax, [rdi]
-    mov rcx, [rax + PyObject.ob_type]
-    cmp qword [rcx + PyTypeObject.tp_call], 0
-    je .saa_not_call
+    mov rax, [rdi]                      ; anything: calling it is what may fail
     mov [rbp - SAA_HOOK], rax
 
     ; Fire sys.addaudithook first.
@@ -674,9 +667,6 @@ DEF_FUNC sys_addaudithook_fn, SAA_FRAME
     ret
 .saa_arity:
     SET_EXC exc_TypeError_type, "addaudithook() takes exactly one argument"
-    jmp .saa_fail
-.saa_not_call:
-    SET_EXC exc_TypeError_type, "argument must be callable"
 .saa_fail:
     RET_NULL
     leave

@@ -100,3 +100,37 @@ print(type(con("select 1")))
 con.close()
 a = array.array("u", "ab")
 show("array", array._array_reconstructor, array.array, "u", 20, b"\xff\xff\xff\xff")
+
+# The argument is looked at before the state it would change.
+import _codecs
+import _multibytecodec
+import _random
+import _socket
+import _sqlite3
+import _thread
+import _typing
+import locale
+import pyexpat
+import resource
+
+o = object()
+for name, f, args in (
+        ("utf_8_encode", _codecs.utf_8_encode, (o,)),
+        ("utf_16_le_encode", _codecs.utf_16_le_encode, (o,)),
+        ("IncrementalEncoder", _multibytecodec.MultibyteIncrementalEncoder, (o,)),
+        ("Random", _random.Random, (1, 2)),
+        ("inet_aton", _socket.inet_aton, (o,)),
+        ("inet_aton", _socket.inet_aton, (b"127.0.0.1",)),
+        ("PrepareProtocol", _sqlite3.PrepareProtocol, (1, 2)),
+        ("enable_callback_tracebacks", _sqlite3.enable_callback_tracebacks, (o,)),
+        ("_excepthook", _thread._excepthook, (o,)),
+        ("TypeVar", _typing.TypeVar, (o,)),
+        ("ParamSpec", _typing.ParamSpec, (o,)),
+        ("TypeVarTuple", _typing.TypeVarTuple, (o,)),
+        ("textdomain", locale.textdomain, ()),
+        ("XMLParserType", pyexpat.XMLParserType, ()),
+        ("getrusage", resource.getrusage, (o,))):
+    try:
+        print(name, type(f(*args)).__name__)
+    except Exception as e:
+        print(name, type(e).__name__, e)

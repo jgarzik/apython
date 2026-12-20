@@ -496,6 +496,9 @@ def _encode_cstr(val, name="argument"):
 class PrepareProtocol:
     __module__ = "sqlite3"
 
+    def __new__(cls, /, *args, **kwargs):
+        return object.__new__(cls)
+
 
 adapters = {}
 converters = {}
@@ -569,7 +572,7 @@ def complete_statement(statement):
 
 def enable_callback_tracebacks(flag, /):
     """Enable or disable callback functions throwing errors to stderr."""
-    _core.set_callback_tracebacks(1 if flag else 0)
+    _core.set_callback_tracebacks(1 if _index(flag) else 0)
 
 
 # ---------------------------------------------------------------------------

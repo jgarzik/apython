@@ -289,6 +289,9 @@ class xmlparser:
     __slots__ = ("_h", "_handlers", "_intern",
                  "_ordered", "_specified", "_nsprefixes", "_reparse")
 
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create 'pyexpat.xmlparser' instances")
+
     def __init__(self, encoding=None, namespace_separator=None, intern=None):
         # object.__setattr__ throughout, because __setattr__ REFUSES every
         # private name: `PxHandle.handlers` borrows and `_handlers` is the only
@@ -547,7 +550,9 @@ def ParserCreate(encoding=None, namespace_separator=None, intern=None):
         # passed, and `expatbuilder` reaches into it with
         # `parser.intern.setdefault(...)`, so it has to be a real dict.
         intern = {}
-    return xmlparser(encoding, namespace_separator, intern)
+    parser = object.__new__(xmlparser)
+    parser.__init__(encoding, namespace_separator, intern)
+    return parser
 
 
 def ErrorString(code):

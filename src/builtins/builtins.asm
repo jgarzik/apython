@@ -842,7 +842,7 @@ END_FUNC pr_format_i64
 ;; ============================================================================
 PSR_SINK  equ 8
 PSR_FRAME equ 16            ; 0 pushes, 16-aligned
-DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
+DEF_FUNC print_sink_resolve, PSR_FRAME
     extern sys_module_obj
     mov rax, [rel sys_module_obj]
     test rax, rax

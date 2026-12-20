@@ -518,7 +518,14 @@ def _call_error_handler(handler, exc, n, allow_bytes=False, offset=0):
     return replacement, resume - offset, new_obj
 
 
+def _not_str(name, value):
+    return TypeError("%s() argument 1 must be str, not %s"
+                     % (name, type(value).__name__))
+
+
 def utf_8_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_8_encode", s)
     # A str holding a lone surrogate cannot be written out as it stands, and
     # str.encode knows it: the assembly scans for one and, when it finds it,
     # calls `_encode_surrogates` below rather than coming back here.  That is
@@ -751,6 +758,8 @@ def _decode_charset(codec, data, errors, limit, reason):
 
 
 def ascii_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("ascii_encode", s)
     return _encode_charset("ascii", s, errors, 128,
                            "ordinal not in range(128)")
 
@@ -761,6 +770,8 @@ def ascii_decode(data, errors=None, final=False):
 
 
 def latin_1_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("latin_1_encode", s)
     return _encode_charset("latin-1", s, errors, 256,
                            "ordinal not in range(256)")
 
@@ -879,6 +890,8 @@ def charmap_encode(s, errors=None, mapping=None):
     replacement cannot spell either is a hard failure rather than a silent
     hole.
     """
+    if not isinstance(s, str):
+        raise _not_str("charmap_encode", s)
     if mapping is None:
         return latin_1_encode(s, errors)
     errors = errors or "strict"
@@ -1054,7 +1067,7 @@ def _escape_above(cp, out):
 
 def unicode_escape_encode(s, errors=None):
     if not isinstance(s, str):
-        raise TypeError("unicode_escape_encode() argument must be str")
+        raise _not_str("unicode_escape_encode", s)
     out = []
     for ch in s:
         cp = ord(ch)
@@ -1077,7 +1090,7 @@ def unicode_escape_encode(s, errors=None):
 
 def raw_unicode_escape_encode(s, errors=None):
     if not isinstance(s, str):
-        raise TypeError("raw_unicode_escape_encode() argument must be str")
+        raise _not_str("raw_unicode_escape_encode", s)
     out = bytearray()
     for ch in s:
         cp = ord(ch)
@@ -1311,6 +1324,8 @@ def utf_7_encode(s, errors=None):
     Anything else ends the run implicitly, which is why 'a\u2603]' comes out
     '+JgM]' and not '+JgM-]'.
     """
+    if not isinstance(s, str):
+        raise _not_str("utf_7_encode", s)
     out = bytearray()
     bits = 0
     acc = 0
@@ -1875,10 +1890,14 @@ def _bom_prefix(width, big):
 
 
 def utf_16_le_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_16_le_encode", s)
     return _utf_n_encode(s, errors, 2, False)
 
 
 def utf_16_be_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_16_be_encode", s)
     return _utf_n_encode(s, errors, 2, True)
 
 
@@ -1891,6 +1910,8 @@ def utf_16_be_decode(data, errors=None, final=False):
 
 
 def utf_16_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_16_encode", s)
     body, n = _utf_n_encode(s, errors, 2, False)
     return (b"\xff\xfe" + body, n)
 
@@ -1910,10 +1931,14 @@ def utf_16_decode(data, errors=None, final=False):
 
 
 def utf_32_le_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_32_le_encode", s)
     return _utf_n_encode(s, errors, 4, False)
 
 
 def utf_32_be_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_32_be_encode", s)
     return _utf_n_encode(s, errors, 4, True)
 
 
@@ -1926,6 +1951,8 @@ def utf_32_be_decode(data, errors=None, final=False):
 
 
 def utf_32_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_32_encode", s)
     body, n = _utf_n_encode(s, errors, 4, False)
     return (b"\xff\xfe\x00\x00" + body, n)
 
