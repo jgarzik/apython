@@ -1557,7 +1557,8 @@ def _decode_source(data, filename="<string>", is_file=False):
     Called from the compiler's C/ASM entry points only when the raw bytes
     start with a UTF-8 BOM or contain 'coding:'/'coding=' in the first two
     lines. Raises SyntaxError on unknown encoding, BOM/cookie mismatch, or
-    decode failure, matching CPython's Parser/tokenizer.c.
+    decode failure, matching CPython's Parser/tokenizer.c.  None means that the
+    bytes are UTF-8 already, or are to be taken for it.
     """
     b = _as_bytes(data)
     has_bom = b.startswith(b"\xef\xbb\xbf")
@@ -1615,10 +1616,22 @@ def _decode_source(data, filename="<string>", is_file=False):
 
     if cookie is not None:
         norm = _normal_name(cookie)
-        if has_bom and norm != "utf-8":
-            raise SyntaxError(
-                "encoding problem: %s with BOM" % norm, (filename, 0, -1, None)
-            )
+        if norm == "utf-8":
+            if not has_bom:
+                return None
+        elif has_bom:
+            message = "encoding problem: %s with BOM" % norm
+            if is_file:
+                raise SyntaxError(message)
+            raise SyntaxError(message, (filename, 0, -1, None))
+        elif is_file:
+            try:
+                ci = lookup(norm)
+                if getattr(ci, "_is_text_encoding", True):
+                    return ci.incrementaldecoder("strict").decode(b, True)
+            except Exception:
+                pass
+            raise SyntaxError("encoding problem: %s" % norm)
         try:
             ci = lookup(norm)
         except LookupError:
@@ -1651,8 +1664,7 @@ def _decode_source(data, filename="<string>", is_file=False):
             raise SyntaxError(
                 "Non-UTF-8 code starting with '\\x%02x' in file %s on line %d, "
                 "but no encoding declared; see https://peps.python.org/pep-0263/ for details"
-                % (bad_byte, filename, lineno),
-                (filename, lineno, 0, None),
+                % (bad_byte, filename, lineno)
             ) from None
         raise SyntaxError(
             "(unicode error) %s" % exc, (filename, 1, 0, "")

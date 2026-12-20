@@ -2208,11 +2208,9 @@ END_FUNC path_is_pyc
 ;; compile leaves its exception pending, exactly as pyc_read_file's callers
 ;; already expect.
 ;; ============================================================================
-CP_DEC   equ 8
-CP_SRC   equ 16
-CP_LEN   equ 24
-CP_FILE  equ 32
-CP_FRAME equ 40           ; + 1 push = 48
+CP_SRC   equ 8
+CP_LEN   equ 16
+CP_FRAME equ 24           ; + 1 push = 32, 16-aligned
 DEF_FUNC code_from_path, CP_FRAME
     push rbx
     mov rbx, rdi
@@ -2237,77 +2235,96 @@ DEF_FUNC code_from_path, CP_FRAME
     jz .fail
     mov [rbp - CP_SRC], rax
 
-    mov rdi, rbx
-    call str_from_cstr_heap
-    test rax, rax
-    jz .free_src
-    mov [rbp - CP_FILE], rax
-
-    mov rdi, [rbp - CP_SRC]
-    mov rsi, [rbp - CP_LEN]
     ; -x: skip the first line of source (preserving line numbers with a blank line)
     extern main_skip_first_line
     cmp byte [rel main_skip_first_line], 0
     je .no_skip_line
     mov byte [rel main_skip_first_line], 0
+    mov rsi, [rbp - CP_LEN]
     xor ecx, ecx
 .skip_first_loop:
     cmp rcx, rsi
-    jae .skip_first_done
-    mov r8b, [rdi + rcx]
-    cmp r8b, 10
-    je .skip_first_done
-    mov byte [rdi + rcx], ' '
+    jae .no_skip_line
+    cmp byte [rax + rcx], 10
+    je .no_skip_line
+    mov byte [rax + rcx], ' '
     inc rcx
     jmp .skip_first_loop
-.skip_first_done:
 .no_skip_line:
-    mov qword [rbp - CP_DEC], 0
-    mov rdx, [rbp - CP_FILE]
-    mov ecx, 1
-    extern comp_decode_bytes_source
-    call comp_decode_bytes_source
-    ERR_NULL .cp_dec_fail
-    cmp rax, 1
-    je .cp_raw_src
-    mov [rbp - CP_DEC], rax
-    lea rdi, [rax + PyStrObject.data]
-    mov rsi, [rax + PyStrObject.ob_size]
-    jmp .cp_compile
-.cp_raw_src:
-    mov rdi, [rbp - CP_SRC]
+
+    mov rdi, rax
     mov rsi, [rbp - CP_LEN]
-.cp_compile:
-    mov rdx, [rbp - CP_FILE]
-    mov ecx, CMODE_EXEC
-    call compile_source
+    mov rdx, rbx
+    call code_from_source       ; err: 0 is this function's too
     mov rbx, rax
-    mov rdi, [rbp - CP_DEC]
-    test rdi, rdi
-    jz .cp_no_dec
-    call obj_decref
-.cp_no_dec:
-    mov rdi, [rbp - CP_FILE]
-    call obj_decref
     mov rdi, [rbp - CP_SRC]
     call ap_free
     mov rax, rbx
     pop rbx
     leave
     ret
-.cp_dec_fail:
-    mov rdi, [rbp - CP_FILE]
-    call obj_decref
-
-.free_src:
-    mov rdi, [rbp - CP_SRC]
-    call ap_free
 .fail:
     xor eax, eax
     pop rbx
     leave
     ret
 END_FUNC code_from_path
+
+;; ============================================================================
+;; code_from_source(rdi = the bytes of a program read from a file or standard
+;;                  input, rsi = how many, rdx = its name, a C string)
+;;   -> rax = PyCodeObject*, or 0 with the exception pending
+;; The bytes are the caller's, and are decoded as their coding line asks.
+;; Fails: 0
+;; ============================================================================
+CFS_DEC   equ 8
+CFS_SRC   equ 16
+CFS_LEN   equ 24
+CFS_FILE  equ 32
+CFS_FRAME equ 40           ; + 1 push = 48, 16-aligned
+DEF_FUNC code_from_source, CFS_FRAME
+    push rbx
+    mov [rbp - CFS_SRC], rdi
+    mov [rbp - CFS_LEN], rsi
+    mov qword [rbp - CFS_DEC], 0
+    xor ebx, ebx
+    mov rdi, rdx
+    call str_from_cstr_heap
+    mov [rbp - CFS_FILE], rax
+    mov rdi, [rbp - CFS_SRC]
+    mov rsi, [rbp - CFS_LEN]
+    mov rdx, rax
+    mov ecx, 1
+    extern comp_decode_bytes_source
+    call comp_decode_bytes_source
+    ERR_NULL .done
+    mov rdi, [rbp - CFS_SRC]
+    mov rsi, [rbp - CFS_LEN]
+    cmp rax, 1
+    je .compile
+    mov [rbp - CFS_DEC], rax
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rax + PyStrObject.ob_size]
+.compile:
+    mov rdx, [rbp - CFS_FILE]
+    mov ecx, CMODE_EXEC
+    extern syn_source_is_file
+    mov byte [rel syn_source_is_file], 1
+    call compile_source         ; err: 0 is this function's too
+    mov byte [rel syn_source_is_file], 0
+    mov rbx, rax
+    mov rdi, [rbp - CFS_DEC]
+    test rdi, rdi
+    jz .done
+    call obj_decref
+.done:
+    mov rdi, [rbp - CFS_FILE]
+    call obj_decref
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC code_from_source
 
 ;; ============================================================================
 ;; (was compiler/evalexec.asm)

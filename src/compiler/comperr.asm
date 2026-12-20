@@ -196,10 +196,20 @@ DEF_FUNC comp_attach_location, AL_FRAME
     jne .end_col_ready
     mov ecx, [rbx + Comp.err + CompErr.end_lineno]
     cmp ecx, [rbx + Comp.err + CompErr.lineno]
-    jne .end_col_ready
+    je .end_col_count
+    ; On a later line: CPython still measures it on the first, and the column
+    ; goes no further than that one does.
+    test r13, r13
+    jz .end_col_ready
+    cmp rax, [r13 + PyStrObject.ob_size]
+    cmova rax, [r13 + PyStrObject.ob_size]
+.end_col_count:
+    ; One byte on and one character back, which differ from the plain count
+    ; where the line shows a U+FFFD for a byte that does not decode.
     mov rdi, r13
-    mov rsi, rax
+    lea rsi, [rax + 1]
     call comp_byte_to_char_col
+    dec rax
 .end_col_ready:
     inc rax
     V_PACK_I64 rax, rsi
@@ -360,6 +370,7 @@ END_FUNC comp_byte_to_char_col
 ;; The source of one line, newline included, as CPython's SyntaxError.text is.
 ;; ============================================================================
 LT_LINE  equ 16
+LT_LEN   equ 24
 LT_START equ 32
 LT_FRAME equ 40           ; + 1 push = 48
 DEF_FUNC_LOCAL comp_line_text, LT_FRAME
@@ -400,68 +411,62 @@ DEF_FUNC_LOCAL comp_line_text, LT_FRAME
     sub rdx, [rbp - LT_START]
     jz .none
     add rax, [rbp - LT_START]
-    ; Unterminated string/f-string errors carry no trailing '\n' in CPython;
-    ; unexpected EOF on line continuation always ends with '\n'.
-    mov rcx, [rbx + Comp.err + CompErr.msg]
-    test rcx, rcx
-    jz .lt_make
-    cmp dword [rcx], 'unte'
-    jne .lt_chk_eof
-    cmp dword [rcx + 4], 'rmin'
+    mov [rbp - LT_START], rax           ; from here on, where it begins
+    mov [rbp - LT_LEN], rdx
+
+    ; A line of a file is shown as it is there.  One of a string is what the
+    ; tokenizer holds: with the newline exec mode ends the source in, but
+    ; without any when a token has gone on past it.
+    cmp dword [rbx + Comp.post_parse], COMP_PARSE
     jne .lt_make
+    extern syn_source_is_file
+    cmp byte [rel syn_source_is_file], 0
+    jne .lt_make
+    cmp dword [rbx + Comp.mode], CMODE_EXEC
+    jne .lt_string
+    mov rdi, [rbx + Comp.filename]
+    call comp_filename_is_file
+    test eax, eax
+    jnz .lt_make
+.lt_string:
+    mov rax, [rbp - LT_START]
+    mov rdx, [rbp - LT_LEN]
+    mov ecx, [rbx + Comp.err + CompErr.end_lineno]
+    cmp ecx, [rbx + Comp.err + CompErr.lineno]
+    jle .lt_last
     cmp byte [rax + rdx - 1], 10
     jne .lt_make
-    dec rdx
+    dec qword [rbp - LT_LEN]
     jz .none
     jmp .lt_make
-.lt_chk_eof:
-    cmp dword [rcx], 'unex'
-    jne .lt_make
+.lt_last:
     cmp byte [rax + rdx - 1], 10
     je .lt_make
-    push rax
-    push rdx
-    mov rdi, rcx
-    CSTRING rsi, "unexpected EOF while parsing"
-    extern ap_strcmp
-    call ap_strcmp
-    pop rdx
-    pop rcx                             ; rcx = line start ptr
-    test eax, eax
-    jnz .lt_make_rcx
-    push rcx
-    push rdx
+    cmp dword [rbx + Comp.mode], CMODE_EXEC
+    jne .lt_make
     lea rdi, [rdx + 1]
     extern ap_malloc, ap_free
     call ap_malloc
-    pop rdx
-    pop rsi                             ; line start ptr
-    push rax                            ; tmp buf
-    push rdx                            ; original len
+    mov rsi, [rbp - LT_START]
+    mov [rbp - LT_START], rax
     mov rdi, rax
-    call ap_memcpy
-    pop rdx
-    pop rdi                             ; tmp buf
-    mov byte [rdi + rdx], 10
-    lea rsi, [rdx + 1]
-    push rdi
-    sub rsp, 8
+    mov rcx, [rbp - LT_LEN]
+    rep movsb
+    mov byte [rdi], 10
+    inc qword [rbp - LT_LEN]
+    mov rdi, [rbp - LT_START]
+    mov rsi, [rbp - LT_LEN]
     call ce_str_utf8_replace
-    add rsp, 8
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rbx, rax
+    mov rdi, [rbp - LT_START]
     call ap_free
-    add rsp, 8
-    pop rax
+    mov rax, rbx
     pop rbx
     leave
     ret
-.lt_make_rcx:
-    mov rax, rcx
 .lt_make:
-    mov rdi, rax
-    mov rsi, rdx
+    mov rdi, [rbp - LT_START]
+    mov rsi, [rbp - LT_LEN]
     call ce_str_utf8_replace
     pop rbx
     leave
@@ -1354,7 +1359,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     pop r9                              ; lineno
     push rax                            ; [rsp+8] = text
     push r9                             ; [rsp] = lineno
-    mov edi, 4
+    mov edi, 6
     call tuple_new
     test rax, rax
     jz .cds_nul_bare
@@ -1371,8 +1376,10 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     V_PACK_I64 r9, rcx
     mov rdx, [rbx + PyTupleObject.ob_item]
     mov [rdx + 8], r9
+    mov [rdx + 32], r9                  ; it ends where it starts
     mov rcx, V_INT(0)
     mov [rdx + 16], rcx
+    mov [rdx + 40], rcx
     pop rax                             ; text or 0
     test rax, rax
     jnz .cds_nul_have_txt
@@ -1651,6 +1658,10 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov rcx, [rbp - CDS_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
     mov rax, rbx
+    IS_NONE rax                 ; as they are
+    jne .cds_answered
+    mov eax, 1
+.cds_answered:
     pop r12
     pop rbx
     leave

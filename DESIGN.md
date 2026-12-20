@@ -364,6 +364,10 @@ exists. apython reads and writes `.pyc` files under its own `apython-312`
 cache tag, so it never shares compiled bytecode with a CPython using the same
 directories.
 
+The program itself, whether a file, standard input, or `-c`, is compiled after
+`site` has run, so its `SyntaxError` reaches a `sys.excepthook` that `site`
+set, and its coding line may name a codec that `site` registered.
+
 ## Source compiler
 
 `src/compiler/` compiles full Python 3.12 source to a `PyCodeObject`:

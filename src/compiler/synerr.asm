@@ -55,6 +55,13 @@ extern tk_source_free
 extern tk_source_new
 extern tk_source_next
 
+section .data
+; 1 while the program is compiled from its file, which CPython reads line by
+; line where compile() is given a string.  Only the main thread does that.
+global syn_source_is_file
+syn_source_is_file: db 0
+section .text
+
 ; How deeply rules may call each other.  CPython's parser stops at the same
 ; depth, with a MemoryError; here the parser's own error stands.
 SYN_MAX_LEVEL equ 4000
@@ -254,8 +261,8 @@ END_FUNC syn_chars
 ;; syn_line(edi = line number) -> rax = what an error there shows, rdx = its
 ;;   length
 ;;
-;; A line of a file comes with its newline, as CPython reads it again.  Else
-;; the line still being scanned does, and one before it does not.
+;; A line of a file comes with its newline if it has one, as CPython reads it
+;; again.  Else the line still being scanned does, and one before it does not.
 ;; ============================================================================
 SYL_LINE  equ 8
 SYL_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
@@ -272,6 +279,8 @@ DEF_FUNC_LOCAL syn_line, SYL_FRAME
     jnz .scan
 .not_file:
     mov rcx, [rbx + Syn.it]
+    cmp byte [rel syn_source_is_file], 0
+    jne .scan                   ; standard input
     mov eax, [rcx + TokIter.lineno]
     cmp eax, [rbp - SYL_LINE]
     jg .scan
@@ -307,6 +316,11 @@ DEF_FUNC_LOCAL syn_line, SYL_FRAME
     inc rdx
     jmp .measure
 .newline:
+    mov rcx, rdx
+    sub rcx, [rbx + Syn.src]
+    mov r8, [rbx + Syn.comp]
+    cmp rcx, [r8 + Comp.srclen]
+    jae .measured               ; syn_explain added it
     add rdx, rsi
 .measured:
     sub rdx, rax
@@ -415,6 +429,20 @@ DEF_FUNC_BARE_LOCAL syn_raise_tok
     mov r8, [rdx + TokIter.cur]
     cmp r8, [rdx + TokIter.buf]
     je .have_col
+    ; CPython empties its buffer to read the next line of a file, unless a token
+    ; has begun, so at the end of one the column is that of an empty buffer.
+    cmp byte [rel syn_source_is_file], 0
+    je .scanned
+    cmp dword [rdx + TokIter.done], TKD_EOF
+    jne .scanned
+    mov r8, [rdx + TokIter.start]
+    test r8, r8
+    jz .have_col
+    inc r8
+    cmp r8, [rdx + TokIter.inp]
+    jae .have_col               ; the end itself is not one that has begun
+    mov r8, [rdx + TokIter.cur]
+.scanned:
     mov rcx, r8
     sub rcx, [rdx + TokIter.line_start]
 .have_col:

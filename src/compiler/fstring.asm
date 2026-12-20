@@ -209,6 +209,15 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov esi, 1
     call buf_init
 
+    mov rdi, rbx
+    mov rsi, [rbp - FS2_TOK]
+    mov rdx, r12
+    mov rcx, r13
+    extern par_check_utf8
+    call par_check_utf8
+    test eax, eax
+    jz .fail
+
 .scan:
     mov r12, [rbp - FS2_P]
     cmp r12, [rbp - FS2_END]
