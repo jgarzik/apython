@@ -13,7 +13,7 @@ pass test_email 1737
 pass test_future_stmt 31
 pass test_import 101
 pass test_importlib 1275
-pass test_inspect 303
+pass test_inspect 304
 pass test_json 180
 pass test_lib2to3 671
 pass test_module 38
@@ -30,4 +30,4 @@ pass test_ttk 0
 pass test_unittest 1045
 pass test_warnings 147
 pass test_zipfile 339
-pass test_zoneinfo 186
+pass test_zoneinfo 187

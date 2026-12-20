@@ -14,6 +14,7 @@ test_aiter_anext
 test_align_paths
 test_annotations
 test_argument_counts
+test_argument_errors
 test_argument_messages
 test_argument_order
 test_arithmetic
@@ -98,6 +99,7 @@ test_builtin_callables
 test_builtin_dunder_new
 test_builtin_dunder_str
 test_builtin_errors
+test_builtin_frames
 test_builtin_func_attrs
 test_builtin_hostile
 test_builtin_kwargs
@@ -452,6 +454,7 @@ test_float_format_diff
 test_float_fromhex_grammar
 test_float_fromhex
 test_float_int_mixed
+test_float_locale
 test_float_methods
 test_float_nan_ops
 test_float
@@ -697,6 +700,7 @@ test_mappingproxy_call
 test_mappingproxy_generic
 test_mappingproxy
 test_marshal_dumps_interned
+test_marshal_formats
 test_marshal_hostile
 test_marshal_interned
 test_marshal_module
@@ -718,6 +722,7 @@ test_math_sumprod_prod_types
 test_member_descriptor_protocol
 test_membership
 test_memmove_boundaries
+test_memory_exhausted
 test_memoryview_buffer
 test_memoryview_edges
 test_memoryview_error_exits
@@ -844,6 +849,7 @@ test_percent_scalar_count
 test_percent_star
 test_percent_typecheck
 test_perf_regressions
+test_perf_trampoline
 test_phase1_modules
 test_phase2_posix
 test_phase2_select_mmap_time
@@ -1049,6 +1055,7 @@ test_slots_suppression
 test_slots_unset_hasattr
 test_smallint_identity
 test_small_names
+test_small_refusals
 test_smallstr_builtins
 test_smallstr_classes
 test_smallstr_edge
@@ -1064,6 +1071,7 @@ test_socket_resource_warning
 test_sorted_kwargs
 test_sort_str
 test_sort_timsort
+test_source_decoding
 test_source_encoding_pep263
 test_source_import
 test_sqlite3_fetch
@@ -1078,6 +1086,7 @@ test_sre
 test_sre_scanner_and_boundary
 test_ssl_basic
 test_ssl_shapes
+test_startup_errors
 test_startup_metadata
 test_static_bases
 test_static_type_attrs
