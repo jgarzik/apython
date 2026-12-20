@@ -1125,6 +1125,7 @@ PIO_BUF   equ 1032          ; the 1024-byte buffer, ending here
 PIO_FD    equ 1040          ; below it, so neither can grow into the other
 PIO_LEN   equ 1048
 PIO_REQ   equ 1056
+PIO_PTR   equ 1064          ; where the argument is: that buffer, or a heap block
 PIO_FRAME equ 1072          ; + 2 pushes = 1088, 16-aligned
 PIO_MAX   equ 1024
 
@@ -1164,21 +1165,43 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     lea rsi, [rdi + PyBytesObject.data]
     mov rdx, [rdi + PyBytesObject.ob_size]
 .pio_have_buf:
-    cmp rdx, PIO_MAX
-    ja .pio_too_big
+    ; The kernel may write as much as the caller's buffer holds, so a longer
+    ; one is copied whole, to the heap.
     mov [rbp - PIO_LEN], rdx
-    lea rdi, [rbp - PIO_BUF]
+    mov rbx, rsi                    ; the argument's bytes; args is done with
+    lea rax, [rbp - PIO_BUF]
+    cmp rdx, PIO_MAX
+    jbe .pio_copy
+    mov rdi, rdx
+    call ap_malloc
+.pio_copy:
+    mov [rbp - PIO_PTR], rax
+    mov rdi, rax
+    mov rsi, rbx
+    mov rdx, [rbp - PIO_LEN]
     call ap_memcpy
 
     mov rdi, [rbp - PIO_FD]
     mov rsi, [rbp - PIO_REQ]
-    lea rdx, [rbp - PIO_BUF]
+    mov rdx, [rbp - PIO_PTR]
     call sys_ioctl
+    mov rbx, rax
     test rax, rax
-    js .pio_failed
-    lea rdi, [rbp - PIO_BUF]
+    js .pio_copied
+    mov rdi, [rbp - PIO_PTR]
     mov rsi, [rbp - PIO_LEN]
     call bytes_from_data
+    mov r12, rax
+.pio_copied:
+    cmp qword [rbp - PIO_LEN], PIO_MAX
+    jbe .pio_released
+    mov rdi, [rbp - PIO_PTR]
+    call ap_free
+.pio_released:
+    mov rax, rbx
+    test rax, rax
+    js .pio_failed
+    mov rax, r12
     pop r12
     pop rbx
     leave
@@ -1215,8 +1238,6 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     pop rbx
     leave
     ret
-.pio_too_big:
-    FAIL exc_ValueError_type, "ioctl buffer is too long", .pio_fail
 .pio_argerr:
     SET_EXC exc_TypeError_type, "ioctl() takes 2 or 3 arguments"
     leave

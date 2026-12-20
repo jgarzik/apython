@@ -89,7 +89,8 @@ F_SEAL_WRITE = 8
 FICLONE = 1074041865
 FICLONERANGE = 1075876877
 
-# The longest argument either call copies, as in CPython.
+# The longest argument that is copied for either call, as in CPython; a
+# writable buffer given to ioctl() to be written to may be of any length.
 _ARG_MAX = 1024
 
 
@@ -178,9 +179,7 @@ def ioctl(fd, request, arg=_UNSET, mutate_flag=True):
             if len(data) > _ARG_MAX:
                 raise ValueError("ioctl string arg too long")
             return _posix._ioctl(fd, request, data)
-        # CPython gives the kernel a longer buffer itself; here it gets the
-        # beginning of one, for no ioctl's struct is longer than that.
-        data = _posix._ioctl(fd, request, data[:_ARG_MAX])
+        data = _posix._ioctl(fd, request, data)     # however long it is
         if data:
             with view.cast("B") as flat:
                 flat[:len(data)] = data
