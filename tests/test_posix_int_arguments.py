@@ -38,6 +38,10 @@ def withfd(g):
             try: os.close(x)
             except OSError: pass
     return f
+# True is descriptor 1: let that be a file of this test's own, not whatever
+# the output goes to.
+STDOUT=fcntl.fcntl(1,fcntl.F_DUPFD,200)
+own=os.open('own',os.O_RDWR|os.O_CREAT); os.dup2(own,1); os.close(own)
 F={
 '_close':withfd(lambda w,x:os.close(w(x))),'read':withfd(lambda w,x:os.read(w(x),5)),'readn':withfd(lambda w,x:os.read(x,w(3))),'write':withfd(lambda w,x:os.write(w(x),b'a')),
 'lseek':withfd(lambda w,x:os.lseek(w(x),2,0)),'lseek2':withfd(lambda w,x:os.lseek(x,w(2),0)),'lseek3':withfd(lambda w,x:os.lseek(x,2,w(1))),'fstat':withfd(lambda w,x:os.fstat(w(x)).st_size),
@@ -60,5 +64,6 @@ SK={'kill':('bool',),'sigraise':('bool',),'siginterrupt':('bool',),'readn':('big
 for k,f in F.items():
     if k[0] != '_': t(k,f)
 os.close(0); os.open('/dev/null',os.O_RDWR)
+os.dup2(STDOUT,1)
 sys.stdout.write(OUT.getvalue())
 os.chdir('/'); import shutil; shutil.rmtree(d)
