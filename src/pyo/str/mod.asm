@@ -1140,7 +1140,8 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     inc r8
     jmp .sm_bad_conv_count
 .sm_bad_conv_counted:
-    add rsp, 16
+    pop r9
+    pop r9                      ; the byte index
     mov ecx, eax                ; a str shows '?' for what does not print
     mov edx, eax
     lea esi, [rax - 31]
@@ -1151,8 +1152,29 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov edx, '?'
     jmp .sm_bad_conv_raise
 .sm_bad_conv_bytes:
+    ; CPython has the byte as a signed char, and %c refuses a negative one --
+    ; but not when it read the byte to see where a width or a precision ends.
     cmp eax, 0x80
     jb .sm_bad_conv_raise
+    xor esi, esi                ; a digit that is not 0 makes it a width
+    mov r10, r9
+.sm_bad_conv_digit:
+    dec r9
+    movzx eax, byte [rbx + r9]  ; the '%' ends this at the latest
+    sub eax, '0'
+    cmp eax, 9
+    ja .sm_bad_conv_digits
+    or esi, eax
+    jmp .sm_bad_conv_digit
+.sm_bad_conv_digits:
+    dec r10
+    cmp r10, r9
+    je .sm_bad_conv_signed      ; no digits at all
+    cmp byte [rbx + r9], '.'
+    je .sm_bad_conv_raise
+    test esi, esi
+    jnz .sm_bad_conv_raise
+.sm_bad_conv_signed:
     lea rdi, [rel exc_OverflowError_type]
     CSTRING rsi, "character argument not in range(0x110000)"
     jmp .sm_error

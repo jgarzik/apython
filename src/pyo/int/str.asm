@@ -687,11 +687,15 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     jmp .parse_error
 
 .digits_exceeded:
-    ; Free cleaned buffer, then raise ValueError for digit limit
+    mov [rbp - IB_OBJ], rcx             ; how many there are
     mov rdi, [rbp - IB_BUF]
     call ap_free
-    extern set_exception
-    SET_EXC exc_ValueError_type, "Exceeds the limit for integer string conversion"
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "Exceeds the limit (%d digits) for integer string conversion: value has %d digits; use sys.set_int_max_str_digits() to increase the limit"
+    mov rdx, [rel sys_int_max_str_digits]
+    mov rcx, [rbp - IB_OBJ]
+    extern exc_format
+    call exc_format
     RET_NULL
     leave
     ret
@@ -878,6 +882,7 @@ DEF_FUNC_BARE int_repr
     mov rcx, [rel sys_int_max_str_digits]
     test rcx, rcx
     jz .repr_no_limit              ; limit=0 means unlimited
+    inc rcx                        ; the estimate may be one too many
     cmp rax, rcx
     ja .repr_limit_exceeded
 .repr_no_limit:
@@ -888,6 +893,10 @@ DEF_FUNC_BARE int_repr
     mov esi, 10
     lea rdx, [rbx + PyIntObject.mpz]
     call __gmpz_get_str wrt ..plt
+    mov rdi, r12
+    call int_digits_ok
+    test eax, eax
+    jz .repr_one_over
     mov rdi, r12
     call str_from_cstr_heap
     mov rbx, rax               ; save str result (done with original obj)
@@ -988,9 +997,11 @@ DEF_FUNC_BARE int_repr
     leave
     ret
 
+.repr_one_over:
+    mov rdi, r12
+    call ap_free
 .repr_limit_exceeded:
-    SET_EXC exc_ValueError_type, "Exceeds the limit for integer string conversion"
-    RET_NULL
+    call int_digits_error
     lea rsp, [rbp - IR_SAVED] ; undo the alignment, back to the two pushes
     pop r12
     pop rbx
@@ -998,3 +1009,39 @@ DEF_FUNC_BARE int_repr
     ret
 END_FUNC int_repr
 
+;; ============================================================================
+;; int_digits_ok(rdi = decimal text, with its sign) -> eax = 1 when it has no
+;;   more digits than sys.set_int_max_str_digits allows, or 0
+;; ============================================================================
+DEF_FUNC_BARE int_digits_ok
+    mov rcx, [rel sys_int_max_str_digits]
+    mov eax, 1
+    test rcx, rcx
+    jz .done                        ; no limit
+    cmp byte [rdi], '-'
+    jne .count
+    inc rdi
+.count:
+    cmp byte [rdi], 0
+    je .done
+    inc rdi
+    dec rcx
+    jns .count
+    xor eax, eax
+.done:
+    ret
+END_FUNC int_digits_ok
+
+;; ============================================================================
+;; int_digits_error() -> eax = 0, with the ValueError for an int that has too
+;;   many digits to be written recorded
+;; ============================================================================
+DEF_FUNC int_digits_error
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "Exceeds the limit (%d digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit"
+    mov rdx, [rel sys_int_max_str_digits]
+    call exc_format
+    xor eax, eax
+    leave
+    ret
+END_FUNC int_digits_error

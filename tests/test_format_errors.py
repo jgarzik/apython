@@ -68,3 +68,37 @@ for spec in 'efgEFG':
     show(spec, ('%' + spec).__mod__, 'x')
     show(spec, ('%' + spec).encode().__mod__, b'x')
     show(spec, ('%5.1' + spec).encode().__mod__, {})
+
+
+# What is wrong with a spec, in the order it is looked for, and of which type.
+class I(int):
+    pass
+
+
+class S(str):
+    pass
+
+
+class F(float):
+    pass
+
+
+class O:
+    pass
+
+
+for value in ('ab', 5, 2.5, 1j, True, 10**30, I(5), S('x'), F(1.5), O(), [], None):
+    for spec in (',', '_', ',s', '_s', '9', ',9', '_d', ',x', '_x', ',A', ',c', '_n', ',%',
+                 ',\xe9', '\x00', 'a\x00b', '>\x000', '5\x00', ',\x00', '_\x01', ',_', '.3,',
+                 '#,', '+,', 'z,', '=10,', ',\x7f', '\xe9', ',.2', '0.', '.5x9', 'a b', 'a' * 300,
+                 '9' * 30, '.' + '9' * 30, 's', '010_'):
+        show(type(value).__name__ + ' ' + ascii(spec)[:30], format, value, spec)
+
+# A complex with no real part to show gives the sign to the imaginary one.
+for value in (1j, -1j, 0j, complex(-0.0, 1), complex(0, -0.0), 2 + 3j):
+    for spec in ('+', ' ', '-', '>10', '+.2', '+,', '+g', ' ,', ',', 'z+', '<+8'):
+        show(value, format, value, spec)
+
+for spec in (b'\x80%y', b'%0\xc2', b'%00\xff', b'%.0\xc2', b'%10\xc2', b'%-05\xc2', b'%l\xc2',
+             b'%5l\xc2', b'%.\xc2', b'%05\xc2', b'\xe9\xe9%\x01', b'%100\x7f', b'%5.2\xc2\xb2|%'):
+    show(spec, lambda: spec % 1)

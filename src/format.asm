@@ -73,7 +73,9 @@ FS_ZCOERCE equ 152       ; PEP 682's `z`: a result that rounds to zero loses
                          ; its sign.  Only a float presentation takes it.
 FS_TMP    equ 168        ; a temporary held across a call
 FS_FILLLEN equ 176       ; byte length of the UTF-8 fill char (1..4)
-FS_FRAME  equ 184           ; + 5 pushes = 224, 16-aligned
+FS_OTYPE  equ 184        ; the value's own type, which the messages name
+FS_NULTYPE equ 192       ; 1 when the type letter was written, and is a NUL
+FS_FRAME  equ 200           ; + 5 pushes = 240, 16-aligned
 
 section .bss
 ; Set by format_apply_spec_printf and read once, at the top of
@@ -134,6 +136,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov qword [rbp - FS_GROUP], 0
     mov qword [rbp - FS_PREC], -1
     mov qword [rbp - FS_TYPE], 0
+    mov qword [rbp - FS_NULTYPE], 0
     mov qword [rbp - FS_FILLGIVEN], 0
     mov qword [rbp - FS_ZCOERCE], 0
 
@@ -304,20 +307,15 @@ DEF_FUNC format_apply_spec, FS_FRAME
     cmp r14, r12
     jge .fs_after_group
     movzx edx, byte [r13 + r14]
+    cmp dl, cl
+    je .fs_after_group          ; the same one again is taken for the type
     cmp dl, ','
-    je .fs_dup_group
+    je .fs_group_both
     cmp dl, '_'
     jne .fs_after_group
-.fs_dup_group:
-    cmp cl, dl
-    jne .fs_group_both
-    cmp cl, ','
-    je .fs_group_cc
-    FAIL exc_ValueError_type, "Cannot specify '_' with '_'.", .fs_fail
-.fs_group_cc:
-    FAIL exc_ValueError_type, "Cannot specify ',' with ','.", .fs_fail
 .fs_group_both:
-    FAIL exc_ValueError_type, "Cannot specify both ',' and '_'.", .fs_fail
+    CSTRING r15, "Cannot specify both ',' and '_'."
+    jmp .fs_bad_spec_of_type
 
 .fs_after_group:
     ; ---- [.precision] ------------------------------------------------------
@@ -372,6 +370,10 @@ DEF_FUNC format_apply_spec, FS_FRAME
     call ucase_utf8_get
     mov [rbp - FS_TYPE], rax
     add r14, rcx
+    xor ecx, ecx
+    test eax, eax
+    setz cl
+    mov [rbp - FS_NULTYPE], rcx
     cmp r14, r12
     jne .fs_bad_spec
 
@@ -380,6 +382,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov rdi, [rbp - FS_VALUE]
     call value_type
     mov r15, rax                        ; the value's type
+    mov [rbp - FS_OTYPE], rax
 
     ; A subclass formats as its base does: every arm below compares r15
     ; against an exact type, so format(F(2.5), ".2f") for `class F(float)`
@@ -446,6 +449,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; took the int path either way -- so f"{True}" printed 1.
     cmp qword [rbp - FS_SPECLEN], 0
     je .fs_body_str
+    cmp qword [rbp - FS_PRINTF], 0
+    je .fs_unwrap_int
     cmp qword [rbp - FS_TYPE], 's'
     je .fs_str_code
     ; A nonempty bool spec uses the integer formatter.
@@ -478,8 +483,51 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov [rbp - FS_VALUE], rdi
     mov qword [rbp - FS_OWNED], 0
 .fs_family_done:
-
     mov rcx, [rbp - FS_TYPE]
+    cmp qword [rbp - FS_PRINTF], 0
+    jne .fs_group_ok
+
+    ; The separator is refused first, whatever else is wrong, and for the type
+    ; that is meant where none was written.
+    cmp qword [rbp - FS_GROUP], 0
+    je .fs_group_ok
+    test rcx, rcx
+    jnz .fs_group_typed
+    cmp qword [rbp - FS_NULTYPE], 0
+    jne .fs_group_ok
+    IS_TYPE r15, str_type
+    jne .fs_group_ok
+    mov ecx, 's'
+    jmp .fs_bad_group
+.fs_group_typed:
+    cmp rcx, 'd'
+    je .fs_group_ok
+    cmp rcx, '%'
+    je .fs_group_ok
+    mov rax, rcx
+    or rax, 0x20
+    sub rax, 'e'
+    cmp rax, 'g' - 'e'          ; e f g E F G
+    jbe .fs_group_ok
+    cmp qword [rbp - FS_GROUP], '_'
+    jne .fs_bad_group
+    cmp rcx, 'b'
+    je .fs_group_ok
+    cmp rcx, 'o'
+    je .fs_group_ok
+    cmp rcx, 'x'
+    je .fs_group_ok
+    cmp rcx, 'X'
+    jne .fs_bad_group
+.fs_group_ok:
+    ; A NUL is a letter too, but it is the one a float has when none is written.
+    cmp qword [rbp - FS_NULTYPE], 0
+    je .fs_letter_ok
+    IS_TYPE r15, str_type
+    je .fs_unknown_code
+    IS_TYPE r15, int_type
+    je .fs_unknown_code
+.fs_letter_ok:
     ; complex is asked first: format(1+2j, 's') is a ValueError in CPython, so
     ; it must not reach the 's' short-circuit below.
     extern complex_type
@@ -516,73 +564,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; the code and the type, and this named neither.
 
 .fs_unknown_code:
-    ; "Unknown format code 'x' for object of type 'str'" -- the code is one
-    ; character, so the buffer is built here rather than in a raiser.
-    sub rsp, 128
-    mov rdi, rsp
-    CSTRING rsi, "Unknown format code '"
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rcx, [rbp - FS_TYPE]
-    cmp rcx, 32
-    jbe .fs_uc_escape
-    cmp rcx, 128
-    jae .fs_uc_escape
-    mov [rax], cl
-    mov byte [rax + 1], 0
-    lea rdi, [rax + 1]
-    jmp .fs_uc_typename
-.fs_uc_escape:
-    ; Outside (32, 128) CPython writes \x and the hex, unpadded --
-    ; unknown_presentation_type() in Objects/stringlib/unicode_format.h.
-    ; Emitting the raw byte instead made a tab or a NUL vanish from the
-    ; message, and a non-ASCII letter arrive as half of its encoding.
-    mov rdi, rax
-    CSTRING rsi, "\x"
-    call rbt_append_cstr
-    mov r11, [rbp - FS_TYPE]
-    mov ecx, 60                         ; the top nibble's shift
-    xor r9d, r9d                        ; nothing emitted yet
-.fs_uc_nibble:
-    mov rdx, r11
-    shr rdx, cl
-    and edx, 15
-    jnz .fs_uc_digit
-    test r9d, r9d
-    jz .fs_uc_next                      ; a leading zero
-.fs_uc_digit:
-    mov r9d, 1
-    cmp edx, 10
-    jb .fs_uc_dec
-    add edx, 'a' - 10
-    jmp .fs_uc_put
-.fs_uc_dec:
-    add edx, '0'
-.fs_uc_put:
-    mov [rax], dl
-    inc rax
-.fs_uc_next:
-    sub ecx, 4
-    jns .fs_uc_nibble
-    test r9d, r9d
-    jnz .fs_uc_zdone
-    mov byte [rax], '0'                 ; the code point was 0
-    inc rax
-.fs_uc_zdone:
-    mov byte [rax], 0
-    mov rdi, rax
-.fs_uc_typename:
-    CSTRING rsi, "' for object of type '"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [r15 + PyTypeObject.tp_name]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "'"
-    call rbt_append_cstr
     lea rdi, [rel exc_ValueError_type]
-    mov rsi, rsp
-    call set_exception
+    mov rdx, [rbp - FS_TYPE]
+    mov rcx, [rbp - FS_OTYPE]
+    CSTRING rsi, "Unknown format code '%c' for object of type '%N'"
+    lea eax, [rdx - 33]
+    cmp eax, 127 - 33
+    jbe .fs_raise_code
+    CSTRING rsi, "Unknown format code '\x%x' for object of type '%N'"
+.fs_raise_code:
+    extern exc_format
+    call exc_format
     jmp .fs_fail
 
 .fs_unsupported:
@@ -616,42 +608,12 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_typed_not_complex:
     ; A numeric type letter needs a number.
     cmp rcx, 's'
-    jne .fs_not_s_code
-    cmp qword [rbp - FS_GROUP], 0
-    jne .fs_bad_group
-    jmp .fs_str_code
-.fs_not_s_code:
+    je .fs_str_code
     IS_TYPE r15, str_type
     je .fs_bad_numeric_type
 
-    ; `,` names a thousands separator, and a base that is not ten has no
-    ; thousands: CPython refuses it before formatting anything.  `_` is
-    ; allowed on all of them and groups in fours.
-    cmp qword [rbp - FS_GROUP], ','
-    jne .fs_group_ok
-    cmp rcx, 'b'
-    je .fs_bad_group
-    cmp rcx, 'o'
-    je .fs_bad_group
-    cmp rcx, 'x'
-    je .fs_bad_group
-    cmp rcx, 'X'
-    je .fs_bad_group
-.fs_group_ok:
-    ; `c` refuses BOTH separators, where a base only refuses the comma -- and
-    ; so does `n`, which takes its separator from the locale.
-    cmp rcx, 'c'
-    je .fs_no_sep_at_all
-    cmp rcx, 'n'
-    jne .fs_type_ok
-.fs_no_sep_at_all:
-    cmp qword [rbp - FS_GROUP], 0
-    jne .fs_bad_group
-.fs_type_ok:
-    ; An INTEGER presentation needs an integer.  This is asked after the
-    ; separator checks, which CPython performs first -- format(0.0, ",x")
-    ; is "Cannot specify ',' with 'x'." and not a complaint about the type
-    ; -- and before the precision check, so format(1.5, ".0d") is "Unknown
+    ; An INTEGER presentation needs an integer.  This is asked before the
+    ; precision check, so format(1.5, ".0d") is "Unknown
     ; format code 'd' for object of type 'float'".
     ;
     ; Reaching the int body with a float in hand produced "'float' object
@@ -750,8 +712,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; straight there before any of these checks existed.
     cmp qword [rbp - FS_TYPE], 's'
     jne .fs_str_typed_ok
-    cmp qword [rbp - FS_GROUP], 0
-    jne .fs_bad_group
     IS_TYPE r15, str_type
     je .fs_str_typed_ok
     test qword [r15 + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
@@ -778,29 +738,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
     FAIL exc_ValueError_type, \
           "'=' alignment not allowed in string format specifier", .fs_fail
 
+;; rcx = the type letter
 .fs_bad_group:
-    ; "Cannot specify ',' with 'x'." -- the type letter goes in.
-    sub rsp, 64
-    mov rdi, rsp
-    CSTRING rsi, "Cannot specify '"
-    call rbt_append_cstr
-    mov rcx, [rbp - FS_GROUP]
-    mov [rax], cl
-    mov byte [rax + 1], 0x27
-    mov byte [rax + 2], 0
-    lea rdi, [rax + 3]
-    mov rdi, rax
-    add rdi, 2
-    CSTRING rsi, " with '"
-    call rbt_append_cstr
-    mov rcx, [rbp - FS_TYPE]
-    mov [rax], cl
-    mov byte [rax + 1], 0x27        ; a closing quote
-    mov byte [rax + 2], '.'
-    mov byte [rax + 3], 0
     lea rdi, [rel exc_ValueError_type]
-    mov rsi, rsp
-    call set_exception
+    mov rdx, [rbp - FS_GROUP]
+    CSTRING rsi, "Cannot specify '%c' with '%c'."
+    lea eax, [rcx - 33]
+    cmp eax, 127 - 33
+    jbe .fs_raise_group
+    CSTRING rsi, "Cannot specify '%c' with '\x%x'."
+.fs_raise_group:
+    call exc_format
     jmp .fs_fail
 
 .fs_body_char:
@@ -931,9 +879,11 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_pad
 
 .fs_too_many_digits:
-    FAIL exc_ValueError_type, "Too many decimal digits in format string", .fs_fail
+    CSTRING r15, "Too many decimal digits in format string"
+    jmp .fs_bad_spec_of_type
 .fs_prec_too_big:
-    FAIL exc_ValueError_type, "precision too big", .fs_fail
+    CSTRING r15, "precision too big"
+    jmp .fs_bad_spec_of_type
 .fs_width_too_big:
     extern exc_MemoryError_type
     FAIL exc_MemoryError_type, "", .fs_fail
@@ -1125,7 +1075,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ret
 
 .fs_no_precision:
-    mov r15d, 1
+    CSTRING r15, "Format specifier missing precision"
     jmp .fs_bad_spec_of_type
 .fs_bad_spec:
     xor r15d, r15d
@@ -1134,7 +1084,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; '*#012' for object of type 'int'".  This named neither, so the one
     ; message a mistyped spec produces said nothing about what was mistyped.
     ; r15 does not hold the value's type yet: it is assigned after the parse,
-    ; and this is reached from inside it.  Here it says which message.
+    ; and this is reached from inside it.  Here it is the message, or 0.
     mov rdi, [rbp - FS_VALUE]
     call value_type
     mov r14, rax                ; the parse is over; r14 is free
@@ -1144,40 +1094,24 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; non-empty spec without looking at it.  So the message for a list is
     ; "unsupported format string passed to list.__format__" and not a report
     ; about the spec, however malformed the spec is.
-    IS_TYPE r14, str_type
-    je .fs_bad_spec_report
-    IS_TYPE r14, int_type
-    je .fs_bad_spec_report
+    ; A subclass of str, int, float or complex has that one's.
+    test qword [r14 + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_FLOAT_SUBCLASS | TYPE_FLAG_COMPLEX_SUBCLASS
+    jnz .fs_bad_spec_report
     IS_TYPE r14, bool_type
-    je .fs_bad_spec_report
-    IS_TYPE r14, float_type
-    je .fs_bad_spec_report
-    IS_TYPE r14, complex_type
     jne .fs_unsupported
 .fs_bad_spec_report:
-    test r15d, r15d
+    test r15, r15
     jz .fs_bad_spec_named
-    FAIL exc_ValueError_type, "Format specifier missing precision", .fs_fail
-.fs_bad_spec_named:
-    sub rsp, 256
-    mov rdi, rsp
-    CSTRING rsi, "Invalid format specifier '"
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rbx + PyStrObject.data]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' for object of type '"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [r14 + PyTypeObject.tp_name]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "'"
-    call rbt_append_cstr
     lea rdi, [rel exc_ValueError_type]
-    mov rsi, rsp
+    mov rsi, r15
     call set_exception
+    jmp .fs_fail
+.fs_bad_spec_named:
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "Invalid format specifier '%S' for object of type '%N'"
+    mov rdx, rbx
+    mov rcx, r14
+    call exc_format
     jmp .fs_fail
 
 ;; rdi = destination, rsi = count in characters.
@@ -1479,7 +1413,25 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     extern int_base_str
     call int_base_str
     mov r12, rax                        ; the C string
-
+    mov rax, [r14 - FS_TYPE]
+    test rax, rax
+    jz .fib_wb_decimal
+    cmp rax, 'd'
+    je .fib_wb_decimal
+    cmp rax, 'n'
+    jne .fib_wb_allowed
+.fib_wb_decimal:
+    mov rdi, r12
+    extern int_digits_ok
+    call int_digits_ok
+    test eax, eax
+    jnz .fib_wb_allowed
+    mov rdi, r12
+    call ap_free
+    extern int_digits_error
+    call int_digits_error
+    jmp .fib_fail
+.fib_wb_allowed:
     mov qword [rbp - FIB_NEG], 0
     mov rsi, r12
     cmp byte [rsi], '-'
@@ -2987,7 +2939,7 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
 
 .fcb_join:
     ; ---- join: [ '(' ] [sign] re [+] im 'j' [ ')' ] ------------------------
-    ; Empty type code with +0.0 real and no explicit sign omits real & parens.
+    ; Empty type code with +0.0 real omits real & parens.
     mov rdi, [rbp - FCB_RE]
     mov rdi, [rdi + PyStrObject.ob_size]
     mov rax, [rbp - FCB_IM]
@@ -2999,16 +2951,19 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
 
     cmp qword [r12 - FS_TYPE], 0
     jne .fcb_emit_real
-    ; Empty type: check if real == +0.0 (all-zero bits) and sign is not '+'/' '.
-    mov rax, [r12 - FS_SIGN]
-    cmp rax, '+'
-    je .fcb_open_paren
-    cmp rax, ' '
-    je .fcb_open_paren
+    ; Empty type: is real == +0.0 (all-zero bits)?
     mov rax, [rbp - FCB_SELF]
     cmp qword [rax + PyComplexObject.cval_real], 0
     jne .fcb_open_paren
-    ; Omit real part and parens; emit imag directly without leading '+'.
+    ; Omit real part and parens; the sign asked for is the imaginary part's.
+    mov rax, [rbp - FCB_IM]
+    cmp byte [rax + PyStrObject.data], '-'
+    je .fcb_im_signed
+    mov rcx, [r12 - FS_SIGN]
+    cmp rcx, '-'
+    je .fcb_im_signed
+    mov [rbx], cl
+    inc rbx
     jmp .fcb_im_signed
 .fcb_open_paren:
     mov byte [rbx], '('
@@ -3056,15 +3011,9 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     inc rbx
     cmp qword [r12 - FS_TYPE], 0
     jne .fcb_finish
-    mov rax, [r12 - FS_SIGN]
-    cmp rax, '+'
-    je .fcb_close_paren
-    cmp rax, ' '
-    je .fcb_close_paren
     mov rax, [rbp - FCB_SELF]
     cmp qword [rax + PyComplexObject.cval_real], 0
     je .fcb_finish
-.fcb_close_paren:
     mov byte [rbx], ')'
     inc rbx
 .fcb_finish:
