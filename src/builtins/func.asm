@@ -153,12 +153,10 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     je .bfg_doc_row
     mov rax, [rbx + PyBuiltinObject.func_owner]
     extern sre_pattern_type
-    lea rdx, [rel sre_pattern_type]
-    cmp rax, rdx
+    IS_TYPE rax, sre_pattern_type
     jne .bfg_doc_row
     mov rdi, [rbx + PyBuiltinObject.func_name]
     lea rdi, [rdi + PyStrObject.data]
-    extern str_data_cmp
     CSTRING rsi, "match"
     call str_data_cmp
     test eax, eax

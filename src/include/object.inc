@@ -654,10 +654,6 @@ GS_NAMED    equ 1
 ; dict_has_data_descr, which is that cached over-approximation, skips it.
 GS_LAYOUT   equ 2
 
-; A getset whose class access raises AttributeError instead of answering
-; the descriptor: decimal.Context.flags and .traps, which CPython keeps
-; as instance attributes only.
-GS_HIDE_ON_CLASS equ 4
 
 ; types.SimpleNamespace: attributes are the entries of a dict.
 struc PySimpleNamespaceObject

@@ -147,17 +147,4 @@ CONDITION_COUNT  equ 5          ; InvalidOperation and the conditions below it
     call dict_add_getset
 %endmacro
 
-;; DEC_GETSET_HIDDEN name, getter, setter -- DEC_GETSET whose class access
-;; raises AttributeError (decimal.Context.flags/.traps).
-%macro DEC_GETSET_HIDDEN 3
-    DEC_GETSET %1, %2, %3
-    lea rdi, [rel %1]
-    call str_intern_cstr
-    mov rsi, rax
-    mov rdi, rbx
-    extern dict_get
-    call dict_get
-    or qword [rax + PyGetSetDescrObject.gs_flags], GS_HIDE_ON_CLASS
-%endmacro
-
 %endif ; DECIMAL_INC

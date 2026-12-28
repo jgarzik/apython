@@ -2263,27 +2263,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ret
 
 .tga_found:
-    ; A hidden-on-class getset (decimal.Context.flags/.traps) raises
-    ; AttributeError on a class access instead of answering itself.
-    V_TEST_PTR rax, rcx
-    ja .tga_found_ok
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
-    jne .tga_found_ok
-    test qword [rax + PyGetSetDescrObject.gs_flags], GS_HIDE_ON_CLASS
-    jz .tga_found_ok
-    mov rdi, rax
-    call obj_decref
-    lea rdi, [rel exc_AttributeError_type]
-    mov rsi, [rax + PyGetSetDescrObject.gs_name]
-    lea rsi, [rsi + PyStrObject.data]
-    call set_exception
-    pop r12
-    pop rbx
-    leave
-    ret
-.tga_found_ok:
     ; dict_get_mro already returns an owned Value.
     pop r12
     pop rbx
