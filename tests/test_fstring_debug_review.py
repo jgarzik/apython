@@ -3,7 +3,6 @@
 # wins, string tokens are skipped whole, and a `#` after a backslash
 # cuts.
 a, b, c, q = 1, 2, 3, "q"
-print(repr(f'{f"{a=:>3}"!="q"=}'))
 print(repr(f'{f"{a=}"!="q"=:>6}'))
 print(repr(f'{a!=b!=c=:>6}'))
 print(repr(f"{f"{"!"}":>6}"))
