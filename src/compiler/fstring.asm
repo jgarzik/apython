@@ -560,7 +560,9 @@ FF_STOP  equ 192
 FF_SKIP  equ 232         ; an FsSkip, at [rbp-232, rbp-192)
 FF_NESTED equ 240        ; 1 = the spec has had a field of its own, 2 = it has
                          ; had its newline
-FF_FRAME equ 248         ; + 3 pushes = 272, 16-aligned
+FF_CUT    equ 248        ; this field's cut decision, saved across
+                         ; parsing the expression
+FF_FRAME equ 264         ; + 3 pushes = 280, 16-aligned
 DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     push rbx
     push r12
@@ -916,10 +918,10 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov r12, rdi
     cmp al, ':'
     jne .debug_no_cut
-    mov dword [rbx + Comp.fstr_cut], 1
+    mov dword [rbp - FF_CUT], 1
     jmp .debug_cut_done
 .debug_no_cut:
-    mov dword [rbx + Comp.fstr_cut], 0
+    mov dword [rbp - FF_CUT], 0
 .debug_cut_done:
     cmp eax, -1
     je .debug_ended
@@ -1357,6 +1359,10 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     ; --- `{x=}` prefixes the source text of the expression ---
     cmp qword [rbp - FF_DEBUG], 0
     je .no_debug
+    ; Restore this field's cut decision: a nested `=` field may have
+    ; overwritten Comp.fstr_cut while the expression was parsed.
+    mov eax, [rbp - FF_CUT]
+    mov [rbx + Comp.fstr_cut], eax
     mov rdi, rbx
     mov rsi, [rbp - FF_ESTART]
     mov rdx, [rbp - FF_EEND]
@@ -1806,8 +1812,8 @@ FD_NODE  equ 56
 FD_TOK   equ 64
 FD_BUF   equ 96           ; a Buf lives here, so it comes last
 FD_DEPTH equ 128          ; bracket depth, for the `!`/`:` cut
-FD_QUOTE equ 136          ; quote char inside a string literal, 0 outside
-FD_TRIPLE equ 144         ; nonzero inside a triple-quoted literal
+FD_CUT   equ 136          ; buf length at the cut, or -1
+FD_TOKPTR equ 144         ; current token pointer
 DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     push rbx
     push r12
@@ -1823,25 +1829,51 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     call buf_init
     mov r12, [rbp - FD_START]
     mov qword [rbp - FD_DEPTH], 0
-    mov qword [rbp - FD_QUOTE], 0
-    mov qword [rbp - FD_TRIPLE], 0
+    mov qword [rbp - FD_CUT], -1
+    ; Token pointer for the expression's first token: string and
+    ; f-string tokens are skipped whole, so a `!` or `:` inside one
+    ; never cuts and a `#` inside one still does.
+    mov rax, [rbp - FD_TOK]
+    shl rax, TOKEN_SHIFT
+    add rax, [rbx + Comp.tokens + Buf.data]
+    mov [rbp - FD_TOKPTR], rax
 .copy:
     cmp r12, [rbp - FD_END]
-    jae .done
+    jae .finish
+    ; Advance past tokens r12 has left, then test whether r12 is inside
+    ; a string or f-string token.
+    mov rax, [rbp - FD_TOKPTR]
+.adv_tok:
+    cmp word [rax + Token.kind], TOK_ENDMARKER
+    je .scan_byte
+    lea rdx, [rax + Token.start]
+    mov ecx, [rax + Token.len]
+    add rdx, rcx
+    cmp r12, rdx
+    jb .scan_byte
+    add rax, Token_size
+    mov [rbp - FD_TOKPTR], rax
+    jmp .adv_tok
+.scan_byte:
+    cmp word [rax + Token.kind], TOK_STRING
+    je .in_token
+    cmp word [rax + Token.kind], TOK_FSTRING
+    jne .scan_plain
+.in_token:
+    mov rdx, r12
+    sub rdx, [rax + Token.start]
+    mov ecx, [rax + Token.len]
+    cmp rdx, rcx
+    jae .scan_plain
+    ; Inside a string token: copy verbatim, except a `#` cuts.
     movzx esi, byte [r12]
-    cmp qword [rbp - FD_QUOTE], 0
-    jne .in_string
-    ; CPython 3.12.12 cuts the text at the first `#` anywhere, even
-    ; inside a string literal or brackets: a comment to the newline,
-    ; and an `=` past the newline is still the debug marker.  When a
-    ; format spec follows the `=`, it also cuts at the first `!` or `:`
-    ; at bracket depth 0 outside a string.
     cmp sil, '#'
     je .cut_hash
-    cmp sil, 39            ; '
-    je .open_quote
-    cmp sil, '"'
-    je .open_quote
+    jmp .copy_byte
+.scan_plain:
+    movzx esi, byte [r12]
+    cmp sil, '#'
+    je .cut_hash
     cmp sil, '('
     je .open_bracket
     cmp sil, '['
@@ -1864,7 +1896,17 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     je .copy_byte
     cmp qword [rbp - FD_DEPTH], 0
     jne .copy_byte
-    jmp .cut
+    ; Record the cut: the last top-level `!` wins, and a `:` sets it
+    ; only when no `!` has yet.  Keep copying; the cut is applied at
+    ; the end.
+    cmp sil, ':'
+    jne .cut_bang
+    cmp qword [rbp - FD_CUT], -1
+    jne .copy_byte
+.cut_bang:
+    mov rax, [rbp - FD_BUF + Buf.len]
+    mov [rbp - FD_CUT], rax
+    jmp .copy_byte
 .open_bracket:
     inc qword [rbp - FD_DEPTH]
     jmp .copy_byte
@@ -1872,56 +1914,6 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     cmp qword [rbp - FD_DEPTH], 0
     je .copy_byte
     dec qword [rbp - FD_DEPTH]
-    jmp .copy_byte
-.open_quote:
-    mov [rbp - FD_QUOTE], rsi
-    mov qword [rbp - FD_TRIPLE], 0
-    lea rax, [r12 + 1]
-    cmp rax, [rbp - FD_END]
-    jae .copy_byte
-    cmp byte [rax], sil
-    jne .copy_byte
-    lea rax, [r12 + 2]
-    cmp rax, [rbp - FD_END]
-    jae .copy_byte
-    cmp byte [rax], sil
-    jne .copy_byte
-    mov qword [rbp - FD_TRIPLE], 1
-    jmp .copy_byte
-.in_string:
-    ; A `#` cuts even inside a string literal, as CPython's does.
-    cmp sil, '#'
-    je .cut_hash
-    cmp sil, '\'
-    je .escape
-    mov rax, [rbp - FD_QUOTE]
-    cmp sil, al
-    jne .copy_byte
-    cmp qword [rbp - FD_TRIPLE], 0
-    je .close_quote
-    ; A triple-quoted literal closes only on three of its quote.
-    lea rax, [r12 + 1]
-    cmp rax, [rbp - FD_END]
-    jae .copy_byte
-    cmp byte [rax], sil
-    jne .copy_byte
-    lea rax, [r12 + 2]
-    cmp rax, [rbp - FD_END]
-    jae .copy_byte
-    cmp byte [rax], sil
-    jne .copy_byte
-.close_quote:
-    mov qword [rbp - FD_QUOTE], 0
-    mov qword [rbp - FD_TRIPLE], 0
-    jmp .copy_byte
-.escape:
-    ; Copy the backslash and the byte it escapes, verbatim.
-    lea rdi, [rbp - FD_BUF]
-    call buf_push_u8
-    inc r12
-    cmp r12, [rbp - FD_END]
-    jae .done
-    movzx esi, byte [r12]
 .copy_byte:
     lea rdi, [rbp - FD_BUF]
     call buf_push_u8
@@ -1939,6 +1931,13 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     ; The newline itself is part of the text.
     movzx esi, byte [r12]
     jmp .copy_byte
+.finish:
+    ; A recorded cut truncates the text and drops the `=`.
+    cmp qword [rbp - FD_CUT], -1
+    je .done
+    mov rax, [rbp - FD_CUT]
+    mov [rbp - FD_BUF + Buf.len], rax
+    jmp .ws_done
 .done:
     lea rdi, [rbp - FD_BUF]
     mov esi, '='
