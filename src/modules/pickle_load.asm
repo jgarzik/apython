@@ -37,7 +37,6 @@ extern dict_set
 extern dict_type
 extern exc_AttributeError_type
 extern exc_EOFError_type
-extern exc_MemoryError_type
 extern exc_NotImplementedError_type
 extern exc_OverflowError_type
 extern exc_RuntimeError_type
