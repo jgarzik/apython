@@ -34,8 +34,6 @@ accurate for apython's layout.
   header one word wider, where CPython reports `-1`. A `__slots__` class
   matches CPython. `gc.get_referrers` also reports an instance's `__dict__`
   as a referrer.
-- **A bound `builtin_method` has its docstring.** `re.compile("").match.__doc__`
-  is `None` in CPython, whose type hides the one the method has.
 - **Weak references live in a side table.** `__weakrefoffset__` is `-1` for a
   weak-referenceable type and `0` otherwise, never a byte offset. An inline
   head would add a field and a zeroing store to every weak-referenceable
@@ -56,8 +54,6 @@ accurate for apython's layout.
 - **The pickler's memo proxies cannot be made by hand.**
   `type(pickler.memo)()` is a `TypeError`. In CPython it makes an object that
   crashes the process when it is used.
-- **`decimal.Context.flags` and `.traps` are seen on the class.** They are
-  descriptors, where CPython's are attributes of the instance alone.
 
 ## Threads
 
@@ -93,19 +89,7 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
-- **Two malformed inputs raise another exception.** A pickle that stores memo
-  entry N far past anything its length could justify raises `MemoryError`;
-  CPython allocates the table. An escape that does not decode in an f-string's
-  format spec (`f"{a:\x}"`) raises `SyntaxError`, as it does elsewhere in a
-  literal; CPython lets the bare `UnicodeDecodeError` out.
-- **`f"{a != b=:>3}"` shows the whole expression.** CPython cuts the text that
-  `=` prints at the first `!` or `:` inside the expression when a format spec
-  follows, and prints `a ` here. It also takes a `#` in a string for a comment
-  (`f"{'#'=}"`), and in a format spec begins the text of a second field where
-  the first began (`f"{a:{b}{c=}}"`). All evaluate the same expressions.
-- **`{{` opens a field everywhere in a format spec.** So it does in the first
-  3.12 releases; later ones read it as a literal brace once a nested field has
-  come before it (`f"{a:{b}{{c}"`).
-- **`raise X from C` checks what calling `C` gave.** CPython 3.12 stores whatever
-  came back as `__cause__`, an `int` included; here it is the `TypeError` that
-  `raise C` is, as in later CPython releases.
+- **A nested debug field in a format spec words its error differently.**
+  `f"{a:{b}{c=}}"` raises `ValueError: field 'value' is required for
+  Constant` in CPython and `Invalid format specifier '2c=3'` here; both
+  evaluate the same expressions.

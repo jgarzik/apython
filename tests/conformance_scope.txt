@@ -472,3 +472,4 @@ exclude test.test_traceback.TracebackFormatTests.test_print_exception_bad_type_c
 retest test.test_tuple.TupleTest.test_track_literals Behavioural Python test guarded by cpython_only.
 exclude test.test_weakref.ReferencesTestCase.test_cfunction Requires _testcapi.create_cfunction C helper.
 exclude test.test_xml_etree_c.SizeofTest.* Asserts exact CPython _elementtree C-struct sizeof (doc/divergences.md).
+exclude test.test_os.URandomFDTests.test_urandom_failure Assumes urandom() opens /dev/urandom; both interpreters use the getrandom() syscall, and resource is a C extension under CPython so the test skips there.
