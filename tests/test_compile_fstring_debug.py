@@ -55,3 +55,18 @@ print(f"""{[a,
             a + 1]}""")
 print(f"""{a if a else
            0}""")
+
+# The debug text is cut at the first `!` or `:` at bracket depth 0 outside
+# a string, and at the first `#` anywhere (even inside a string literal or
+# brackets), and a cut drops the `=` that follows.  CPython's parser
+# terminates the expression at the cut, so the whole expression is still
+# evaluated; only the printed text changes.
+print(f"{1 != 2=}")
+print(f"{1 != 2=:>3}")
+print(f"{'#'=}")
+print(f"{'a!b':>3}")
+print(f"{'a:b':>3}")
+d = {"#": 7}
+print(f"{d['#']=}")
+print(f"{1= }")
+print(f"{1 != 2= }")

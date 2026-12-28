@@ -1794,7 +1794,10 @@ FD_LBASE equ 48           ; where the f-string's line begins
 FD_NODE  equ 56
 FD_TOK   equ 64
 FD_BUF   equ 96           ; a Buf lives here, so it comes last
-DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
+FD_DEPTH equ 128          ; bracket depth, for the `!`/`:` cut
+FD_QUOTE equ 136          ; quote char inside a string literal, 0 outside
+FD_TRIPLE equ 144         ; nonzero inside a triple-quoted literal
+DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     push rbx
     push r12
     mov rbx, rdi
@@ -1808,39 +1811,110 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     mov esi, 1
     call buf_init
     mov r12, [rbp - FD_START]
+    mov qword [rbp - FD_DEPTH], 0
+    mov qword [rbp - FD_QUOTE], 0
+    mov qword [rbp - FD_TRIPLE], 0
 .copy:
     cmp r12, [rbp - FD_END]
     jae .done
     movzx esi, byte [r12]
+    cmp qword [rbp - FD_QUOTE], 0
+    jne .in_string
+    ; CPython cuts the text at the first `#` anywhere, even inside a
+    ; string literal or brackets, and at the first `!` or `:` at bracket
+    ; depth 0 outside a string.  A cut drops the `=` that follows.
     cmp sil, '#'
-    je .copy_hash
+    je .cut
+    cmp sil, 39            ; '
+    je .open_quote
+    cmp sil, '"'
+    je .open_quote
+    cmp sil, '('
+    je .open_bracket
+    cmp sil, '['
+    je .open_bracket
+    cmp sil, '{'
+    je .open_bracket
+    cmp sil, ')'
+    je .close_bracket
+    cmp sil, ']'
+    je .close_bracket
+    cmp sil, '}'
+    je .close_bracket
+    cmp sil, '!'
+    je .maybe_cut
+    cmp sil, ':'
+    je .maybe_cut
+    jmp .copy_byte
+.maybe_cut:
+    cmp qword [rbp - FD_DEPTH], 0
+    jne .copy_byte
+    jmp .cut
+.open_bracket:
+    inc qword [rbp - FD_DEPTH]
+    jmp .copy_byte
+.close_bracket:
+    cmp qword [rbp - FD_DEPTH], 0
+    je .copy_byte
+    dec qword [rbp - FD_DEPTH]
+    jmp .copy_byte
+.open_quote:
+    mov [rbp - FD_QUOTE], rsi
+    mov qword [rbp - FD_TRIPLE], 0
+    lea rax, [r12 + 1]
+    cmp rax, [rbp - FD_END]
+    jae .copy_byte
+    cmp byte [rax], sil
+    jne .copy_byte
+    lea rax, [r12 + 2]
+    cmp rax, [rbp - FD_END]
+    jae .copy_byte
+    cmp byte [rax], sil
+    jne .copy_byte
+    mov qword [rbp - FD_TRIPLE], 1
+    jmp .copy_byte
+.in_string:
+    ; A `#` cuts even inside a string literal, as CPython's does.
+    cmp sil, '#'
+    je .cut
+    cmp sil, '\'
+    je .escape
+    mov rax, [rbp - FD_QUOTE]
+    cmp sil, al
+    jne .copy_byte
+    cmp qword [rbp - FD_TRIPLE], 0
+    je .close_quote
+    ; A triple-quoted literal closes only on three of its quote.
+    lea rax, [r12 + 1]
+    cmp rax, [rbp - FD_END]
+    jae .copy_byte
+    cmp byte [rax], sil
+    jne .copy_byte
+    lea rax, [r12 + 2]
+    cmp rax, [rbp - FD_END]
+    jae .copy_byte
+    cmp byte [rax], sil
+    jne .copy_byte
+.close_quote:
+    mov qword [rbp - FD_QUOTE], 0
+    mov qword [rbp - FD_TRIPLE], 0
+    jmp .copy_byte
+.escape:
+    ; Copy the backslash and the byte it escapes, verbatim.
+    lea rdi, [rbp - FD_BUF]
+    call buf_push_u8
+    inc r12
+    cmp r12, [rbp - FD_END]
+    jae .done
+    movzx esi, byte [r12]
+    jmp .copy_byte
 .copy_byte:
     lea rdi, [rbp - FD_BUF]
     call buf_push_u8
     inc r12
     jmp .copy
-.copy_hash:
-    ; Within a token, which is a string, it is text; elsewhere a comment.
-    mov rax, [rbp - FD_TOK]
-    shl rax, TOKEN_SHIFT
-    add rax, [rbx + Comp.tokens + Buf.data]
-.copy_token:
-    cmp word [rax + Token.kind], TOK_ENDMARKER
-    je .copy_comment
-    mov rdx, r12
-    sub rdx, [rax + Token.start]
-    mov ecx, [rax + Token.len]
-    cmp rdx, rcx
-    jb .copy_byte
-    add rax, Token_size
-    jmp .copy_token
-.copy_comment:
-    inc r12
-    cmp r12, [rbp - FD_END]
-    jae .done
-    cmp byte [r12], 10
-    jne .copy_comment
-    jmp .copy
+.cut:
+    jmp .ws_done
 .done:
     lea rdi, [rbp - FD_BUF]
     mov esi, '='
