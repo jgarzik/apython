@@ -735,6 +735,8 @@ struc Comp
     .fstr_mode: resd 1              ; FSM_*, of the f-string being parsed
     .esc_unicode: resd 1            ; par_escape_one's error is a bare
                                     ; UnicodeDecodeError, as in a format spec
+    .fstr_cut: resd 1               ; debug text cuts at !/: when a
+                                    ; format spec follows the =
     .star_ok:   resd 1              ; par_expr_star: the next one may be `*x`
     .want_ast:  resd 1              ; the tree itself is what was asked for
     .pat_irref: resd 1              ; codegen_match.asm: whether the pattern

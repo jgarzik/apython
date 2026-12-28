@@ -702,15 +702,6 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_expr
     test eax, eax
     jz .fail
-    ; An inlined comprehension's GET_ITER takes the comprehension's span;
-    ; a generator function's takes the iterable's (curloc, left by cg_expr).
-    cmp qword [rbp - CC5_STACK], 0
-    je .sync_iter
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call cg_set_loc
-.sync_iter:
     mov esi, OP_GET_ITER
     cmp qword [rbp - CC5_ASYNC], 0
     je .sync_iter2
@@ -736,10 +727,13 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_head
-    ; FOR_ITER takes the comprehension's span (CPython 3.12.12).
+    ; Attribute FOR_ITER to the clause's iterable span (CPython 3.12.12).
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov edx, [rax + AstNode.b]
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, r13
     call cg_set_loc
     mov rdi, r12
     mov esi, OP_FOR_ITER
@@ -850,10 +844,13 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_end
-    ; Sync END_FOR takes the comprehension's span (CPython 3.12.12).
+    ; Sync END_FOR takes the clause's iterable span (CPython 3.12.12).
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov edx, [rax + AstNode.b]
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, r13
     call cg_set_loc
     mov esi, OP_END_FOR
     jmp .sync_end
@@ -1932,8 +1929,6 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     jz .fail
     push rcx
     push rcx                            ; 16-byte aligned
-    ; GET_ITER takes the comprehension's span, not the iterable's.
-    mov rdx, r13
     mov rdi, rbx
     mov rsi, r12
     call cg_set_loc

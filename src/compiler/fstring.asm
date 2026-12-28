@@ -907,11 +907,20 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     jnz .empty_expr
     inc r12
     ; What is blank up to the '}', ':' or '!' belongs to the text that is
-    ; shown, less its comments (par_fstring_debug_text).
+    ; shown, less its comments (par_fstring_debug_text).  A format spec
+    ; after the = cuts the debug text at the first ! or : (CPython
+    ; 3.12.12); without one the whole expression is shown.
     mov rdi, r12
     mov rsi, r13
     call fs_skip_blanks
     mov r12, rdi
+    cmp al, ':'
+    jne .debug_no_cut
+    mov dword [rbx + Comp.fstr_cut], 1
+    jmp .debug_cut_done
+.debug_no_cut:
+    mov dword [rbx + Comp.fstr_cut], 0
+.debug_cut_done:
     cmp eax, -1
     je .debug_ended
     cmp al, '}'
@@ -1822,11 +1831,11 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     movzx esi, byte [r12]
     cmp qword [rbp - FD_QUOTE], 0
     jne .in_string
-    ; CPython cuts the text at the first `#` anywhere, even inside a
-    ; string literal or brackets, and at the first `!` or `:` at bracket
-    ; depth 0 outside a string.  A `!`/`:` cut drops the `=` that follows;
-    ; a `#` is a comment to the newline, and an `=` past the newline is
-    ; still the debug marker.
+    ; CPython 3.12.12 cuts the text at the first `#` anywhere, even
+    ; inside a string literal or brackets: a comment to the newline,
+    ; and an `=` past the newline is still the debug marker.  When a
+    ; format spec follows the `=`, it also cuts at the first `!` or `:`
+    ; at bracket depth 0 outside a string.
     cmp sil, '#'
     je .cut_hash
     cmp sil, 39            ; '
@@ -1851,6 +1860,8 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     je .maybe_cut
     jmp .copy_byte
 .maybe_cut:
+    cmp dword [rbx + Comp.fstr_cut], 0
+    je .copy_byte
     cmp qword [rbp - FD_DEPTH], 0
     jne .copy_byte
     jmp .cut

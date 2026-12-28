@@ -56,11 +56,10 @@ print(f"""{[a,
 print(f"""{a if a else
            0}""")
 
-# The debug text is cut at the first `!` or `:` at bracket depth 0 outside
-# a string, and at the first `#` anywhere (even inside a string literal or
-# brackets), and a cut drops the `=` that follows.  CPython's parser
-# terminates the expression at the cut, so the whole expression is still
-# evaluated; only the printed text changes.
+# CPython 3.12.12 shows the whole expression for `1 != 2=` (the `!` cut
+# was a 3.12.3 bug), and cuts the text at the first `#` anywhere -- even
+# inside a string literal or brackets -- where the comment runs to the
+# newline and an `=` past it is still the debug marker.
 print(f"{1 != 2=}")
 print(f"{1 != 2=:>3}")
 print(f"{'#'=}")
