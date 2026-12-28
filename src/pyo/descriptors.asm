@@ -1538,7 +1538,6 @@ DEF_FUNC getset_descr_method_get
     lea rdi, [rel exc_AttributeError_type]
     mov rsi, [rax + PyGetSetDescrObject.gs_name]
     lea rsi, [rsi + PyStrObject.data]
-    extern set_exception
     call set_exception
     leave
     ret

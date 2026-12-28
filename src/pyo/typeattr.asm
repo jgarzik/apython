@@ -2268,7 +2268,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     V_TEST_PTR rax, rcx
     ja .tga_found_ok
     mov rcx, [rax + PyObject.ob_type]
-    extern getset_descr_type
     lea rdx, [rel getset_descr_type]
     cmp rcx, rdx
     jne .tga_found_ok
@@ -2279,7 +2278,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     lea rdi, [rel exc_AttributeError_type]
     mov rsi, [rax + PyGetSetDescrObject.gs_name]
     lea rsi, [rsi + PyStrObject.data]
-    extern set_exception
     call set_exception
     pop r12
     pop rbx

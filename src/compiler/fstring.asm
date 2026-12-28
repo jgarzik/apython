@@ -1911,7 +1911,6 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     cmp r12, [rbp - FD_END]
     jae .done
     movzx esi, byte [r12]
-    jmp .copy_byte
 .copy_byte:
     lea rdi, [rbp - FD_BUF]
     call buf_push_u8
