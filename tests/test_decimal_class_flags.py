@@ -14,3 +14,14 @@ try:
     decimal.Context.flags
 except AttributeError as e:
     print(type(e).__name__)
+
+import inspect
+print([n for n in dir(decimal.Context) if n in ("flags", "traps")])
+print([n for n, _ in inspect.getmembers(decimal.Context)
+       if n in ("flags", "traps")])
+class Sub(decimal.Context):
+    pass
+try:
+    super(Sub, Sub()).flags
+except AttributeError:
+    print("super AttributeError")
