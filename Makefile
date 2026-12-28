@@ -363,8 +363,12 @@ rc-sweep-control:
 	@bash tests/rc_sweep.sh cp
 
 # Matched file and package suites, scored by test ID.
+CPYTHON_BASE ?= $(HOME)/tmp
+CPYTHON_BIN ?= $(CPYTHON_BASE)/cpython-build/python
+CPYTHON_LIB ?= $(CPYTHON_BASE)/repo/cpython/Lib
 conformance: $(TARGET)
-	@$(PYTHON) tests/conformance.py --apython ./$(TARGET)
+	@$(PYTHON) tests/conformance.py --apython ./$(TARGET) \
+	    --cpython $(CPYTHON_BIN) --lib $(CPYTHON_LIB)
 
 # The regex engine, diffed against CPython over a few hundred patterns.  Not
 # in `make check`: `re` is a Python module, so it comes from $CPYTHON_LIB.

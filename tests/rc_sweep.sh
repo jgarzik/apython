@@ -57,16 +57,17 @@ APYTHON=${APYTHON:-./apython}
 # it segfaulted or hung on a dozen modules (test_typing, test_list,
 # test_exceptions, test_fstring among them) that apython passed -- which
 # made the gap read SMALLER than it is.  Build the checkout out of tree,
-#   mkdir ~/tmp/cpython-build && cd ~/tmp/cpython-build &&
+#   mkdir $CPYTHON_BASE/cpython-build && cd $CPYTHON_BASE/cpython-build &&
 #   ../repo/cpython/configure && make -j
 # and this picks it up; python3 is the fallback when there is none.
-CPYTHON_BIN=${CPYTHON_BIN:-$HOME/tmp/cpython-build/python}
+CPYTHON_BASE=${CPYTHON_BASE:-$HOME/tmp}
+CPYTHON_BIN=${CPYTHON_BIN:-$CPYTHON_BASE/cpython-build/python}
 if [ -z "${PYTHON:-}" ]; then
     if [ -x "$CPYTHON_BIN" ]; then PYTHON=$CPYTHON_BIN; else PYTHON=python3; fi
 fi
 TESTDIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$TESTDIR")"
-CPYTHON_LIB=${CPYTHON_LIB:-$HOME/tmp/repo/cpython/Lib}
+CPYTHON_LIB=${CPYTHON_LIB:-$CPYTHON_BASE/repo/cpython/Lib}
 TIMEOUT=${RC_TIMEOUT:-90}
 # Both controls write and read several GiB in test_zipfile64.
 ZIP64_TIMEOUT=${RC_ZIP64_TIMEOUT:-300}
