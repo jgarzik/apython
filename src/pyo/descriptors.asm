@@ -1531,6 +1531,18 @@ DEF_FUNC getset_descr_method_get
     leave
     ret
 .gdg_self:
+    ; A hidden-on-class getset (decimal.Context.flags/.traps) raises
+    ; AttributeError on a class access instead of answering itself.
+    test qword [rax + PyGetSetDescrObject.gs_flags], GS_HIDE_ON_CLASS
+    jz .gdg_self_ok
+    lea rdi, [rel exc_AttributeError_type]
+    mov rsi, [rax + PyGetSetDescrObject.gs_name]
+    lea rsi, [rsi + PyStrObject.data]
+    extern set_exception
+    call set_exception
+    leave
+    ret
+.gdg_self_ok:
     INCREF rax
     leave
     ret

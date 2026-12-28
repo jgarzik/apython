@@ -1672,8 +1672,8 @@ DEF_FUNC_LOCAL ctx_init_types
     DEC_GETSET ctx_n_rounding, ctx_get_rounding, ctx_set_rounding
     DEC_GETSET ctx_n_capitals, ctx_get_capitals, ctx_set_capitals
     DEC_GETSET ctx_n_clamp, ctx_get_clamp, ctx_set_clamp
-    DEC_GETSET ctx_n_traps, ctx_get_traps, ctx_set_traps
-    DEC_GETSET ctx_n_flags, ctx_get_flags, ctx_set_flags
+    DEC_GETSET_HIDDEN ctx_n_traps, ctx_get_traps, ctx_set_traps
+    DEC_GETSET_HIDDEN ctx_n_flags, ctx_get_flags, ctx_set_flags
     CSTRING rdi, "__module__"
     CSTRING rsi, "decimal"
     mov rdx, rbx

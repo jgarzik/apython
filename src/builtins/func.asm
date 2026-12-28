@@ -146,6 +146,16 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_doc:
+    ; CPython hides the docstring on a bound Pattern method: only the
+    ; unbound descriptor carries it.  Other bound methods keep theirs.
+    cmp qword [rbx + PyBuiltinObject.func_self], 0
+    je .bfg_doc_row
+    mov rax, [rbx + PyBuiltinObject.func_owner]
+    extern sre_pattern_type
+    lea rdx, [rel sre_pattern_type]
+    cmp rax, rdx
+    je .bfg_none
+.bfg_doc_row:
     mov rdi, rbx
     call bfg_lookup_doc_row
     test rax, rax
