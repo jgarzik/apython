@@ -2265,6 +2265,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_found:
     ; A hidden-on-class getset (decimal.Context.flags/.traps) raises
     ; AttributeError on a class access instead of answering itself.
+    V_TEST_PTR rax, rcx
+    ja .tga_found_ok
     mov rcx, [rax + PyObject.ob_type]
     extern getset_descr_type
     lea rdx, [rel getset_descr_type]
