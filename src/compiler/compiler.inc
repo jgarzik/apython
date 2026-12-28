@@ -520,6 +520,8 @@ struc CompErr
     .bare:   resd 1  ; +48  1 = the exception's args are the message alone, as
     .pad:    resd 1  ;      CPython has it for what its symbol table refuses;
                      ;      where it was is in the attributes only
+    .u_exc:  resq 1  ; +56  a prebuilt exception (a format spec's bad
+                     ;      escape): comp_set_pending installs it as-is
 endstruc
 
 ; Compilation modes, matching CPython's start symbols.  SINGLE compiles

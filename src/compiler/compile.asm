@@ -524,6 +524,16 @@ DEF_FUNC comp_set_pending, CSP_FRAME
     je .none
     call syn_explain            ; rdi = the Comp still
 
+    ; A prebuilt exception (a format spec's bad escape) installs as-is.
+    cmp qword [rbx + Comp.err + CompErr.u_exc], 0
+    je .csp_build
+    mov rdi, [rbx + Comp.err + CompErr.u_exc]
+    extern exc_install
+    call exc_install
+    pop rbx
+    leave
+    ret
+.csp_build:
     mov rdi, [rbx + Comp.err + CompErr.type]
     mov rsi, [rbx + Comp.err + CompErr.msg]
     extern comp_msg_exc

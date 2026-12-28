@@ -1112,11 +1112,17 @@ PEE_WHY   equ 32
 PEE_BYTES equ 40
 PEE_MSG   equ 48            ; the message buffer
 PEE_TOK   equ 56
-PEE_FRAME equ 56            ; + 1 push = 64, 16-aligned
+PEE_CONT  equ 64            ; the literal's content start
+PEE_ESC   equ 72            ; the backslash of this escape
+PEE_FRAME equ 88            ; + 3 pushes = 104, 16-aligned
 DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     push rbx
+    push r12
+    push r13
     mov rbx, rdi
     mov [rbp - PEE_COMP], rdi
+    mov [rbp - PEE_CONT], rsi
+    mov [rbp - PEE_ESC], rdx
     sub rdx, rsi
     mov [rbp - PEE_POS], rdx            ; the position within the content
     mov [rbp - PEE_LEN], rcx
@@ -1228,16 +1234,67 @@ DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     cmp dword [rbx + Comp.esc_unicode], 0
     je .pee_syntax
     ; A bad escape in a format spec surfaces as the bare UnicodeDecodeError
-    ; CPython lets out, not the SyntaxError a literal's escape gets.
+    ; CPython lets out, with its five arguments, not the SyntaxError a
+    ; literal's escape gets.
+    call .pee_build_unicode
+    mov [rbx + Comp.err + CompErr.u_exc], rax
     lea rsi, [rel exc_UnicodeDecodeError_type]
-    mov rdx, [rbp - PEE_WHY]
-    jmp .pee_report
-.pee_syntax:
-    lea rsi, [rel exc_SyntaxError_type]
-.pee_report:
-    call comp_error_span
+    mov dword [rbx + Comp.err + CompErr.set], 1
     xor eax, eax
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
+.pee_syntax:
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.pee_build_unicode:
+    sub rsp, 8
+    lea rdi, [rel exc_UnicodeDecodeError_type]
+    xor esi, esi
+    extern exc_new
+    call exc_new
+    mov r12, rax
+    mov edi, 5
+    extern tuple_new
+    call tuple_new
+    mov r13, rax
+    lea rdi, [rel .pee_enc]
+    extern str_from_cstr
+    call str_from_cstr
+    mov r8, [r13 + PyTupleObject.ob_item]
+    mov [r8], rax
+    ; The decoded object is the escape itself, not the whole literal.
+    mov rdi, [rbp - PEE_ESC]
+    mov rsi, [rbp - PEE_LEN]
+
+    call bytes_from_data
+    mov r8, [r13 + PyTupleObject.ob_item]
+    mov [r8 + 8], rax
+    mov rdi, [rbp - PEE_POS]
+    extern val_from_i64
+    call val_from_i64
+    mov r8, [r13 + PyTupleObject.ob_item]
+    mov [r8 + 16], rax
+    mov rdi, [rbp - PEE_POS]
+    add rdi, [rbp - PEE_LEN]
+    call val_from_i64
+    mov r8, [r13 + PyTupleObject.ob_item]
+    mov [r8 + 24], rax
+    mov rdi, [rbp - PEE_WHY]
+    call str_from_cstr
+    mov r8, [r13 + PyTupleObject.ob_item]
+    mov [r8 + 32], rax
+    mov [r12 + PyExceptionObject.exc_args], r13
+    mov rax, r12
+    add rsp, 8
+    ret
+.pee_enc: db "unicodeescape", 0
 END_FUNC par_escape_error
