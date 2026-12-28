@@ -302,9 +302,9 @@ def main():
     parser.add_argument("modules", nargs="*", help="optional test module names")
     parser.add_argument("--apython", type=Path, default=ROOT / "apython")
     parser.add_argument("--lib", type=Path, default=os.environ.get(
-        "CPYTHON_LIB", Path.home() / "tmp/repo/cpython/Lib"))
+        "CPYTHON_LIB", Path(os.environ.get("CPYTHON_BASE", Path.home() / "tmp")) / "repo/cpython/Lib"))
     parser.add_argument("--cpython", type=Path, default=os.environ.get(
-        "CPYTHON_BIN", Path.home() / "tmp/cpython-build/python"))
+        "CPYTHON_BIN", Path(os.environ.get("CPYTHON_BASE", Path.home() / "tmp")) / "cpython-build/python"))
     parser.add_argument("--output", type=Path, help="keep per-module logs and events here")
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--file-timeout", type=int, default=90)

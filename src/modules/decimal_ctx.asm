@@ -72,6 +72,7 @@ extern gc_dealloc
 extern gc_visit_subclass
 extern hash_not_implemented
 extern instance_setattr
+extern instance_getattr
 extern list_append
 extern list_new
 extern list_type
@@ -867,17 +868,90 @@ END_FUNC ctx_set_rounding
 ;; ctx_setattr(rdi = a Context, rsi = a name, rdx = a Value, or 0 to delete it)
 ;;   -> rax = 0
 ;; Fails: -1
-DEF_FUNC_LOCAL ctx_setattr
+CXA_NAME  equ 8
+CXA_VAL   equ 16
+DEF_FUNC_LOCAL ctx_setattr, 24            ; + 1 push = 32, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CXA_NAME], rsi
+    mov [rbp - CXA_VAL], rdx
     test rdx, rdx
     jz .delete
+    ; flags and traps are instance attributes, not type getsets.
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "flags"
+    extern str_data_cmp
+    call str_data_cmp
+    test eax, eax
+    jz .set_flags
+    mov rsi, [rbp - CXA_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "traps"
+    call str_data_cmp
+    test eax, eax
+    jz .set_traps
+    mov rdi, rbx
+    mov rsi, [rbp - CXA_NAME]
+    mov rdx, [rbp - CXA_VAL]
+    pop rbx
     leave
     jmp instance_setattr
+.set_flags:
+    mov rdi, rbx
+    mov rsi, [rbp - CXA_VAL]
+    call ctx_set_flags
+    pop rbx
+    leave
+    ret
+.set_traps:
+    mov rdi, rbx
+    mov rsi, [rbp - CXA_VAL]
+    call ctx_set_traps
+    pop rbx
+    leave
+    ret
 .delete:
     SET_EXC exc_AttributeError_type, "context attributes cannot be deleted"
     mov rax, -1
+    pop rbx
     leave
     ret
 END_FUNC ctx_setattr
+
+;; ctx_getattr(rdi = a Context, rsi = a name str) -> rax = a Value, or 0
+DEF_FUNC_LOCAL ctx_getattr, 24            ; + 1 push = 32, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CXA_NAME], rsi
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "flags"
+    call str_data_cmp
+    test eax, eax
+    jz .get_flags
+    mov rsi, [rbp - CXA_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "traps"
+    call str_data_cmp
+    test eax, eax
+    jz .get_traps
+    mov rdi, rbx
+    mov rsi, [rbp - CXA_NAME]
+    pop rbx
+    leave
+    jmp instance_getattr
+.get_flags:
+    mov rdi, rbx
+    call ctx_get_flags
+    pop rbx
+    leave
+    ret
+.get_traps:
+    mov rdi, rbx
+    call ctx_get_traps
+    pop rbx
+    leave
+    ret
+END_FUNC ctx_getattr
 
 ;; ctx_method_delattr(rdi = args) -> rax = 0: no attribute of one can be deleted
 ;; Fails: 0
@@ -1672,8 +1746,6 @@ DEF_FUNC_LOCAL ctx_init_types
     DEC_GETSET ctx_n_rounding, ctx_get_rounding, ctx_set_rounding
     DEC_GETSET ctx_n_capitals, ctx_get_capitals, ctx_set_capitals
     DEC_GETSET ctx_n_clamp, ctx_get_clamp, ctx_set_clamp
-    DEC_GETSET ctx_n_traps, ctx_get_traps, ctx_set_traps
-    DEC_GETSET ctx_n_flags, ctx_get_flags, ctx_set_flags
     CSTRING rdi, "__module__"
     CSTRING rsi, "decimal"
     mov rdx, rbx
@@ -2382,8 +2454,6 @@ ctx_n_emin:     db "Emin", 0
 ctx_n_rounding: db "rounding", 0
 ctx_n_capitals: db "capitals", 0
 ctx_n_clamp:    db "clamp", 0
-ctx_n_traps:    db "traps", 0
-ctx_n_flags:    db "flags", 0
 dm_n_DecimalException: db "DecimalException", 0
 dm_n_Clamped: db "Clamped", 0
 dm_n_Rounded: db "Rounded", 0
@@ -2438,6 +2508,7 @@ section .data
 TYPE_BEGIN dec_context_type, ctx_tp_name, PyDecContext_size
 TYPE_SLOT tp_dealloc, ctx_dealloc
 TYPE_SLOT tp_repr, ctx_repr
+TYPE_SLOT tp_getattr, ctx_getattr
 TYPE_SLOT tp_setattr, ctx_setattr
 TYPE_SLOT tp_new, ctx_construct
 TYPE_SLOT tp_flags, TYPE_FLAG_BASETYPE | TYPE_FLAG_MRO_HAS_DATA_DESCR

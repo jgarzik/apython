@@ -654,6 +654,7 @@ GS_NAMED    equ 1
 ; dict_has_data_descr, which is that cached over-approximation, skips it.
 GS_LAYOUT   equ 2
 
+
 ; types.SimpleNamespace: attributes are the entries of a dict.
 struc PySimpleNamespaceObject
     OB_HEAD

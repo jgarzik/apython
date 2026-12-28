@@ -704,9 +704,9 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     jz .fail
     mov esi, OP_GET_ITER
     cmp qword [rbp - CC5_ASYNC], 0
-    je .sync_iter
+    je .sync_iter2
     mov esi, OP_GET_AITER
-.sync_iter:
+.sync_iter2:
     mov rdi, r12
     xor edx, edx
     mov rcx, [rbp - CC5_LINE]
@@ -727,8 +727,7 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_head
-    ; Attribute FOR_ITER to the clause's iterable span so next() tracebacks
-    ; underline the iterable rather than the whole comprehension (CPython 3.12.6+ gh-123142).
+    ; Attribute FOR_ITER to the clause's iterable span (CPython 3.12.12).
     mov rdi, rbx
     mov rsi, [rbp - CC5_CL]
     call ast_at
@@ -845,7 +844,7 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_end
-    ; Sync END_FOR takes the clause's iterable span (matches CPython 3.12.6+).
+    ; Sync END_FOR takes the clause's iterable span (CPython 3.12.12).
     mov rdi, rbx
     mov rsi, [rbp - CC5_CL]
     call ast_at

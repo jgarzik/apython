@@ -36,8 +36,9 @@ extern dict_new
 extern dict_set
 extern dict_type
 extern exc_AttributeError_type
-extern exc_EOFError_type
 extern exc_MemoryError_type
+extern realloc
+extern exc_EOFError_type
 extern exc_NotImplementedError_type
 extern exc_OverflowError_type
 extern exc_RuntimeError_type
@@ -96,7 +97,6 @@ extern unpickler_type
 extern val_from_i64
 
 UL_PREFETCH  equ 128 * 1024
-UL_MEMO_JUMP equ 1 << 26
 
 section .text
 
@@ -819,12 +819,12 @@ DEF_FUNC ul_memo_put, UMP_FRAME
     leave
     ret
 .grow:
-    ; The index is the pickle's, and only its word for how much memory to take.
-    ; One far past everything stored so far is no pickler's.
-    mov rax, [rbx + PyUnpickler.memo_len]
-    lea rax, [rax*4 + UL_MEMO_JUMP]
+    ; Grow to the index, as CPython allocates the table: a memo entry far
+    ; past everything stored so far is slow, not an error.  An index whose
+    ; doubled byte size would wrap the word is a MemoryError, not a crash.
+    mov rax, 1 << 60
     cmp rdi, rax
-    ja .too_large
+    jae .too_large
     mov [rbp - UMP_IDX], rdi
     mov [rbp - UMP_VAL], rsi
     add rdi, rdi
@@ -832,24 +832,31 @@ DEF_FUNC ul_memo_put, UMP_FRAME
     cmp rdi, rax
     cmovb rdi, rax
     call ul_memo_resize
+    test eax, eax
+    js .out
     mov rdi, [rbp - UMP_IDX]
     mov rsi, [rbp - UMP_VAL]
     jmp .store
 .too_large:
     SET_EXC exc_MemoryError_type, ""
     mov rax, -1
+.out:
     leave
     ret
 END_FUNC ul_memo_put
 
 ;; ul_memo_resize(rbx = the unpickler, rdi = more entries than it has)
-;;   -> nothing; the new ones are empty
+;;   -> rax = 0, or -1 with MemoryError pending
+;; libc realloc, not ap_realloc: a memo table that cannot fit is a
+;; catchable MemoryError here, not a fatal_error in the allocator.
 DEF_FUNC_LOCAL ul_memo_resize, 8      ; + 1 push = 16, 16-aligned
     push r12
     mov r12, rdi
     lea rsi, [rdi*8]
     mov rdi, [rbx + PyUnpickler.memo]
-    call ap_realloc
+    call realloc wrt ..plt
+    test rax, rax
+    jz .oom
     mov [rbx + PyUnpickler.memo], rax
     mov rcx, [rbx + PyUnpickler.memo_cap]
     mov [rbx + PyUnpickler.memo_cap], r12
@@ -858,6 +865,13 @@ DEF_FUNC_LOCAL ul_memo_resize, 8      ; + 1 push = 16, 16-aligned
     neg rcx
     xor eax, eax
     rep stosq
+    xor eax, eax
+    pop r12
+    leave
+    ret
+.oom:
+    SET_EXC exc_MemoryError_type, ""
+    mov rax, -1
     pop r12
     leave
     ret

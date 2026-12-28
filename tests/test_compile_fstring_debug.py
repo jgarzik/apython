@@ -55,3 +55,17 @@ print(f"""{[a,
             a + 1]}""")
 print(f"""{a if a else
            0}""")
+
+# CPython 3.12.12 shows the whole expression for `1 != 2=` (the `!` cut
+# was a 3.12.3 bug), and cuts the text at the first `#` anywhere -- even
+# inside a string literal or brackets -- where the comment runs to the
+# newline and an `=` past it is still the debug marker.
+print(f"{1 != 2=}")
+print(f"{1 != 2=:>3}")
+print(f"{'#'=}")
+print(f"{'a!b':>3}")
+print(f"{'a:b':>3}")
+d = {"#": 7}
+print(f"{d['#']=}")
+print(f"{1= }")
+print(f"{1 != 2= }")

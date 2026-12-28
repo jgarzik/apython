@@ -16,7 +16,7 @@
 set -u
 
 APYTHON=./apython
-PYTHON=python3
+PYTHON=${PYTHON:-python3}
 ORACLE_VMEM_KIB=8388608  # as run_tests.sh: absurd allocations must fail
 TESTDIR=tests
 FLOOR=tests/compile_floor.txt

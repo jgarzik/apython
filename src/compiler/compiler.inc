@@ -520,6 +520,8 @@ struc CompErr
     .bare:   resd 1  ; +48  1 = the exception's args are the message alone, as
     .pad:    resd 1  ;      CPython has it for what its symbol table refuses;
                      ;      where it was is in the attributes only
+    .u_exc:  resq 1  ; +56  a prebuilt exception (a format spec's bad
+                     ;      escape): comp_set_pending installs it as-is
 endstruc
 
 ; Compilation modes, matching CPython's start symbols.  SINGLE compiles
@@ -733,6 +735,10 @@ struc Comp
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .psu_what:  resq 1              ; SUITE_FOR expected-after text
     .fstr_mode: resd 1              ; FSM_*, of the f-string being parsed
+    .esc_unicode: resd 1            ; par_escape_one's error is a bare
+                                    ; UnicodeDecodeError, as in a format spec
+    .fstr_cut: resd 1               ; debug text cuts at !/: when a
+                                    ; format spec follows the =
     .star_ok:   resd 1              ; par_expr_star: the next one may be `*x`
     .want_ast:  resd 1              ; the tree itself is what was asked for
     .pat_irref: resd 1              ; codegen_match.asm: whether the pattern
