@@ -96,7 +96,6 @@ extern unpickler_type
 extern val_from_i64
 
 UL_PREFETCH  equ 128 * 1024
-UL_MEMO_JUMP equ 1 << 26
 
 section .text
 
@@ -819,12 +818,8 @@ DEF_FUNC ul_memo_put, UMP_FRAME
     leave
     ret
 .grow:
-    ; The index is the pickle's, and only its word for how much memory to take.
-    ; One far past everything stored so far is no pickler's.
-    mov rax, [rbx + PyUnpickler.memo_len]
-    lea rax, [rax*4 + UL_MEMO_JUMP]
-    cmp rdi, rax
-    ja .too_large
+    ; Grow to the index, as CPython allocates the table: a memo entry far
+    ; past everything stored so far is slow, not an error.
     mov [rbp - UMP_IDX], rdi
     mov [rbp - UMP_VAL], rsi
     add rdi, rdi
@@ -835,11 +830,6 @@ DEF_FUNC ul_memo_put, UMP_FRAME
     mov rdi, [rbp - UMP_IDX]
     mov rsi, [rbp - UMP_VAL]
     jmp .store
-.too_large:
-    SET_EXC exc_MemoryError_type, ""
-    mov rax, -1
-    leave
-    ret
 END_FUNC ul_memo_put
 
 ;; ul_memo_resize(rbx = the unpickler, rdi = more entries than it has)
