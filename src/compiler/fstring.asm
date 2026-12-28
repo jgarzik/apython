@@ -1822,9 +1822,11 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     jne .in_string
     ; CPython cuts the text at the first `#` anywhere, even inside a
     ; string literal or brackets, and at the first `!` or `:` at bracket
-    ; depth 0 outside a string.  A cut drops the `=` that follows.
+    ; depth 0 outside a string.  A `!`/`:` cut drops the `=` that follows;
+    ; a `#` is a comment to the newline, and an `=` past the newline is
+    ; still the debug marker.
     cmp sil, '#'
-    je .cut
+    je .cut_hash
     cmp sil, 39            ; '
     je .open_quote
     cmp sil, '"'
@@ -1876,7 +1878,7 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
 .in_string:
     ; A `#` cuts even inside a string literal, as CPython's does.
     cmp sil, '#'
-    je .cut
+    je .cut_hash
     cmp sil, '\'
     je .escape
     mov rax, [rbp - FD_QUOTE]
@@ -1915,6 +1917,16 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 160    ; the Buf at FD_BUF is 32 of it
     jmp .copy
 .cut:
     jmp .ws_done
+.cut_hash:
+    ; Skip the comment to the newline; an `=` past it is still a marker.
+    inc r12
+    cmp r12, [rbp - FD_END]
+    jae .cut
+    cmp byte [r12], 10
+    jne .cut_hash
+    ; The newline itself is part of the text.
+    movzx esi, byte [r12]
+    jmp .copy_byte
 .done:
     lea rdi, [rbp - FD_BUF]
     mov esi, '='
