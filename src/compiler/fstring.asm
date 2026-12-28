@@ -1683,7 +1683,9 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
 .spec_esc_to:
     xor r8d, r8d
     mov r9, [rbp - FSP_PSTART]
+    mov dword [rbx + Comp.esc_unicode], 1
     call par_escape_one
+    mov dword [rbx + Comp.esc_unicode], 0
     test rax, rax
     jz .fail
     mov [rbp - FSP_P], rax

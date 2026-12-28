@@ -733,6 +733,8 @@ struc Comp
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .psu_what:  resq 1              ; SUITE_FOR expected-after text
     .fstr_mode: resd 1              ; FSM_*, of the f-string being parsed
+    .esc_unicode: resd 1            ; par_escape_one's error is a bare
+                                    ; UnicodeDecodeError, as in a format spec
     .star_ok:   resd 1              ; par_expr_star: the next one may be `*x`
     .want_ast:  resd 1              ; the tree itself is what was asked for
     .pat_irref: resd 1              ; codegen_match.asm: whether the pattern

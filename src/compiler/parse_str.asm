@@ -26,6 +26,7 @@ extern comp_msg_cstr
 extern comp_msg_i64
 extern comp_msg_start
 extern exc_SyntaxError_type
+extern exc_UnicodeDecodeError_type
 extern par_advance
 extern par_finish_list
 extern par_fstring_pieces
@@ -1224,7 +1225,16 @@ DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
 .pee_spanned:
     mov rdx, [rbp - PEE_MSG]            ; the message
     mov rdi, rbx
+    cmp dword [rbx + Comp.esc_unicode], 0
+    je .pee_syntax
+    ; A bad escape in a format spec surfaces as the bare UnicodeDecodeError
+    ; CPython lets out, not the SyntaxError a literal's escape gets.
+    lea rsi, [rel exc_UnicodeDecodeError_type]
+    mov rdx, [rbp - PEE_WHY]
+    jmp .pee_report
+.pee_syntax:
     lea rsi, [rel exc_SyntaxError_type]
+.pee_report:
     call comp_error_span
     xor eax, eax
     pop rbx
