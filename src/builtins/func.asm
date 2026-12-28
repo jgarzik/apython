@@ -146,15 +146,59 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_doc:
-    ; CPython hides the docstring on a bound Pattern method: only the
-    ; unbound descriptor carries it.  Other bound methods keep theirs.
+    ; CPython hides the docstring on a bound Pattern method that takes
+    ; the defining class: only the unbound descriptor carries it.
+    ; findall and split keep theirs, as do all other bound methods.
     cmp qword [rbx + PyBuiltinObject.func_self], 0
     je .bfg_doc_row
     mov rax, [rbx + PyBuiltinObject.func_owner]
     extern sre_pattern_type
     lea rdx, [rel sre_pattern_type]
     cmp rax, rdx
-    je .bfg_none
+    jne .bfg_doc_row
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    extern str_data_cmp
+    CSTRING rsi, "match"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "fullmatch"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "search"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "sub"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "subn"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "finditer"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
+    mov rdi, [rbx + PyBuiltinObject.func_name]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "scanner"
+    call str_data_cmp
+    test eax, eax
+    jz .bfg_none
 .bfg_doc_row:
     mov rdi, rbx
     call bfg_lookup_doc_row

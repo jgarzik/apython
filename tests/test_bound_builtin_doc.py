@@ -7,3 +7,10 @@ print(re.Pattern.match.__doc__)
 print(len.__doc__ is not None)
 print("".upper.__doc__)
 print(str.upper.__doc__)
+
+# Only the class-taking Pattern methods hide their docstring when bound.
+import re
+p = re.compile("a")
+for m in ("match", "fullmatch", "search", "sub", "subn", "finditer",
+          "scanner", "findall", "split"):
+    print(m, getattr(p, m).__doc__ is None)
