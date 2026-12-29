@@ -12,6 +12,7 @@
 
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 
 %include "posix.inc"
@@ -36,7 +37,6 @@ extern sys_stat
 ; Marshal globals (save/restore across nested loads)
 
 ; sys module globals
-extern sys_modules_dict
 
 ; builtins
 extern builtins_dict_global
@@ -1179,7 +1179,7 @@ DEF_FUNC import_make_namespace, IMN_FRAME
     jz .imn_fail_dict
     mov [rbp - IMN_MOD], rax
 
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - IMN_NAME]
     mov rdx, rax
     call dict_set

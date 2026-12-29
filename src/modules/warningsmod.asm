@@ -5,6 +5,7 @@
 ; and module state (filters, _defaultaction, _onceregistry).
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "opcodes.inc"
 %include "sync.inc"
@@ -57,7 +58,6 @@ extern exc_DeprecationWarning_type
 extern exc_PendingDeprecationWarning_type
 extern exc_ImportWarning_type
 extern exc_ResourceWarning_type
-extern sys_modules_dict
 extern sys_module_obj
 extern code_addr2line
 extern pc_is_dynload_path
@@ -579,13 +579,13 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     mov [rbp - WLA_FB], rsi
     mov [rbp - WLA_ISFLT], rdx
 
-    mov rax, [rel sys_modules_dict]
+    INTERP_GET rax, sys_modules
     test rax, rax
     jz .use_fb
     lea rdi, [rel wm_s_warnings]
     call str_from_cstr_heap
     mov [rbp - WLA_KEY], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get_quiet
     mov [rbp - WLA_MOD], rax
@@ -1522,13 +1522,13 @@ DEF_FUNC_LOCAL wm_show_warning, WSW_FRAME
     mov qword [rbp - WSW_SHOW], 0
     mov qword [rbp - WSW_WCLS], 0
 
-    mov rax, [rel sys_modules_dict]
+    INTERP_GET rax, sys_modules
     test rax, rax
     jz .stderr_fallback
     lea rdi, [rel wm_s_warnings]
     call str_from_cstr_heap
     mov [rbp - WSW_KEY], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get_quiet
     mov [rbp - WSW_MOD], rax

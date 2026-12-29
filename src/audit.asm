@@ -2,6 +2,7 @@
 ;             sys.stdlib_module_names, sys._current_exceptions, BytesWarning.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 %include "value.inc"
@@ -886,9 +887,8 @@ DEF_FUNC sys_breakpointhook_v2, SBH_FRAME
     mov [rbp - SBH_MOBJ], rax
     test rax, rax
     jz .sbh_import_err_drop
-    extern sys_modules_dict
-    extern dict_get_str
-    mov rdi, [rel sys_modules_dict]
+        extern dict_get_str
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - SBH_MOD]
     call dict_get_str           ; err: str key on sys.modules
     test rax, rax

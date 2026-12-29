@@ -6,6 +6,7 @@
 ; of them contains an f-string.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "opcodes.inc"
@@ -369,8 +370,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
 .named_close:
     ; If sys.modules['unicodedata'] is explicitly None (blocked import), match
     ; CPython's compile-time SyntaxError instead of resolving from the static table.
-    extern sys_modules_dict
-    mov rax, [rel sys_modules_dict]
+        INTERP_GET rax, sys_modules
     test rax, rax
     jz .named_do_lookup
     push r12
@@ -379,7 +379,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     extern str_from_cstr_heap
     call str_from_cstr_heap
     mov r12, rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, r12
     extern dict_get
     call dict_get               ; err: cleared below if key __eq__ raised

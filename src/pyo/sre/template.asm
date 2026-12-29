@@ -19,6 +19,7 @@
 ;                        backslash and the character both
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "sre.inc"
 
@@ -49,7 +50,6 @@ extern exc_new
 extern str_from_cstr_heap
 extern obj_getattr_opt
 extern obj_call_n
-extern sys_modules_dict
 extern v_int_bias
 
 section .text
@@ -231,13 +231,13 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     ; re.error, if `re` is loaded and there is a position to report.
     cmp qword [rbp - TPE_TMPL], 0
     je .tpe_index
-    mov rax, [rel sys_modules_dict]
+    INTERP_GET rax, sys_modules
     test rax, rax
     jz .tpe_plain
     CSTRING rdi, "re"
     call str_from_cstr_heap
     mov [rbp - TPE_TMP], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get_quiet
     mov rbx, rax

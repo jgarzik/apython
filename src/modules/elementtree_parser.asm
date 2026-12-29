@@ -9,6 +9,7 @@
 ;     with feed, close, flush, _parse_whole, _setevents, target, entity, version.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 
@@ -40,7 +41,6 @@ extern import_module
 extern obj_repr
 extern runtime_warn
 extern str_concat
-extern sys_modules_dict
 extern add_method_to_dict_checked
 extern dict_add_new
 extern ap_free
@@ -2294,7 +2294,7 @@ DEF_FUNC_LOCAL xp_cb_unknown_encoding, CBUE_FRAME
     lea rdi, [rel etp_s_pyexpat]
     call str_from_cstr_heap
     mov [rbp - CBUE_STR], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get                       ; err: propagated via xp_err
     test rax, rax

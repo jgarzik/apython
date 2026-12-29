@@ -2,6 +2,7 @@
 ; Creates the sys module with standard attributes
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "clinic.inc"
 
@@ -431,7 +432,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
 
     ; Create sys.modules dict
     call dict_new
-    mov [rel sys_modules_dict], rax
+    INTERP_SET sys_modules, rax, rcx
     mov r14, rax                ; r14 = modules dict
 
     ; Create sys module dict
@@ -2495,9 +2496,6 @@ sm_slash:        db "/", 0
 sm_dot:          db ".", 0
 
 section .bss
-global sys_modules_dict
-sys_modules_dict: resq 1
-
 global sys_path_list
 sys_path_list: resq 1
 

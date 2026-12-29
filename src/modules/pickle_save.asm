@@ -10,6 +10,7 @@
 ; across a call that can run Python.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "sync.inc"
@@ -81,7 +82,6 @@ extern PyBuffer_IsContiguous
 extern set_exception
 extern set_type
 extern str_type
-extern sys_modules_dict
 extern tuple_new
 extern tuple_type
 extern type_is_subtype
@@ -2397,7 +2397,7 @@ DEF_FUNC_LOCAL pk_which_module, PWM_FRAME
 .search:
     mov qword [rbp - PWM_POS], 0
 .next:
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - PWM_POS]
     call pk_dict_next
     mov [rbp - PWM_POS], rcx

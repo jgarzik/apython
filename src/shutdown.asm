@@ -13,6 +13,7 @@
 ; registered nothing.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 
@@ -20,7 +21,6 @@
 extern dict_get
 extern dict_set_str
 extern dict_del_opt
-extern sys_modules_dict
 extern sys_module_obj
 extern module_type
 extern str_type
@@ -56,7 +56,7 @@ DEF_FUNC_LOCAL shutdown_call, SC_FRAME
     call str_from_cstr_heap
     mov [rbp - SC_NAME], rax
     xor eax, eax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     test rdi, rdi
     jz .sc_have_mod
     mov rsi, [rbp - SC_NAME]
@@ -295,7 +295,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     ; Stage 1: take a weakref to __main__ (so Stage 3 can detect if user code
     ; stashed __main__ on builtins/sys), remove "__main__" from sys.modules,
     ; drop main's globals dict, and collect while imported modules are intact.
-    mov rbx, [rel sys_modules_dict]
+    INTERP_GET rbx, sys_modules
     test rbx, rbx
     jz .ifm_drop_glob
     lea rdi, [rel sd_main]
@@ -345,7 +345,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     ; Stage 2: remove every remaining non-core module from sys.modules
     ; (keeping sys and builtins alive) and collect again so cyclic imported
     ; modules run their __del__ finalizers while print/sys still work.
-    mov rbx, [rel sys_modules_dict]
+    INTERP_GET rbx, sys_modules
     test rbx, rbx
     jz .ifm_done
     xor edi, edi
@@ -392,7 +392,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov rax, [rbp - IFM_LIST]
     mov rax, [rax + PyListObject.ob_item]
     mov rsi, [rax + rcx * 8]
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     call dict_del_opt           ; err: cleared below if key __eq__ raised
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi

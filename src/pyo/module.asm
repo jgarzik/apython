@@ -5,6 +5,7 @@
 ; PyModuleObject: name + dict
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "sync.inc"
 
@@ -1004,15 +1005,14 @@ DEF_FUNC module_repr, MR_FRAME
 
     ; Delegate to importlib._bootstrap._module_repr(self) when loaded,
     ; matching CPython's module_repr().  Clear any error and fall back below.
-    extern sys_modules_dict
-    mov rax, [rel sys_modules_dict]
+        INTERP_GET rax, sys_modules
     test rax, rax
     jz .mr_fallback
     CSTRING rdi, "_frozen_importlib"
     call str_intern_cstr
     test rax, rax
     jz .mr_clear_fb
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     push rax
     sub rsp, 8

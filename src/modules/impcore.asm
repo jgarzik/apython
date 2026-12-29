@@ -19,6 +19,7 @@
 ;       objects are immutable to Python, so this cannot be Python.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "attach.inc"
@@ -28,7 +29,6 @@ extern module_intern_names
 extern dict_new
 extern dict_get
 extern module_new
-extern builtin_modules_cache
 extern obj_decref
 extern str_from_cstr_heap
 extern str_type
@@ -79,7 +79,7 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     push r12
     mov [rbp - ICBN_NAME], rdi
 
-    mov rax, [rel builtin_modules_cache]
+    INTERP_GET rax, builtin_cache
     test rax, rax
     jz .icbn_miss
     mov rdi, rax
@@ -128,7 +128,7 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     ; Double-checked creation under the reentrant global import lock so two
     ; threads racing on a lazy built-in never run create_fn twice.
     call imp_acquire_lock
-    mov rdi, [rel builtin_modules_cache]
+    INTERP_GET rdi, builtin_cache
     mov rsi, [rbp - ICBN_NAME]
     call dict_get
     ERR_DICT_GET .icbn_unlock_fail
@@ -142,7 +142,7 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     mov rbx, rax
     mov rdi, rax
     call module_intern_names
-    mov rdi, [rel builtin_modules_cache]
+    INTERP_GET rdi, builtin_cache
     mov rsi, [rbp - ICBN_NAME]
     mov rdx, rbx
     call dict_set_str

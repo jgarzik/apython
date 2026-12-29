@@ -66,7 +66,7 @@ DEF_FUNC interp_new
     shl rax, 1
     cmp rax, 8
     jae .grow
-    mov rax, 8
+    mov eax, 8
 .grow:
     mov rdi, [rel interp_list]
     mov rsi, rax
@@ -97,7 +97,7 @@ DEF_FUNC interp_new
 END_FUNC interp_new
 
 ;; interp_current() -> rax = the current thread's InterpState*
-DEF_FUNC interp_current
+DEF_FUNC_LOCAL interp_current
     mov rax, [gs:ThreadState.interp]
     ret
 END_FUNC interp_current

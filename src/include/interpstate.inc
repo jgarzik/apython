@@ -52,4 +52,16 @@ endstruc
 ISF_ISOLATED       equ 1
 ISF_GIL_DISABLED   equ 2
 
+; Load a field of the current interpreter into %1.
+%macro INTERP_GET 2
+    mov %1, [gs:ThreadState.interp]
+    mov %1, [%1 + InterpState.%2]
+%endmacro
+
+; Store %2 into a field of the current interpreter, through scratch %3.
+%macro INTERP_SET 3
+    mov %3, [gs:ThreadState.interp]
+    mov [%3 + InterpState.%1], %2
+%endmacro
+
 %endif ; INTERPSTATE_INC

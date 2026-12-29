@@ -5,6 +5,7 @@
 ; `curses_win.asm` and `curses_panel.asm`).
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
@@ -51,7 +52,6 @@ extern structseq_init_type
 extern structseq_new
 extern structseq_repr
 extern structseq_set
-extern sys_modules_dict
 extern tuple_new
 extern type_from_parts
 extern type_type
@@ -556,7 +556,7 @@ DEF_FUNC_LOCAL curses_update_lines_cols_impl, CULC_FRAME
     movsxd rdx, dword [rel COLS]
     call curses_set_dict_int
     ; Also update sys.modules['curses'] if present
-    mov rax, [rel sys_modules_dict]
+    INTERP_GET rax, sys_modules
     test rax, rax
     jz .done
     CSTRING rdi, "curses"
@@ -564,7 +564,7 @@ DEF_FUNC_LOCAL curses_update_lines_cols_impl, CULC_FRAME
     test rax, rax
     jz .done
     mov [rbp - CULC_KEY], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     extern dict_get
     call dict_get                       ; err: checked via test rax, rax

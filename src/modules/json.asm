@@ -6,6 +6,7 @@
 ; complete native CPython `_json` C-accelerator module in x86-64 assembly.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 
@@ -54,7 +55,6 @@ extern str_byte_to_cp
 extern str_cp_offset
 extern str_from_cstr_heap
 extern str_new_heap
-extern sys_modules_dict
 extern tuple_new
 extern type_stamp_methods
 extern type_type
@@ -118,7 +118,7 @@ DEF_FUNC_LOCAL js_raise_errmsg, JRE_FRAME
     lea rdi, [rel js_s_json_decoder]
     call str_from_cstr_heap
     mov [rbp - JRE_STR], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get                       ; err: fallback to ValueError on lookup failure
     push rax

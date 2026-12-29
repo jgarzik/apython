@@ -5,6 +5,7 @@
 ; __deepcopy__, __getstate__, __setstate__, __sizeof__.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 
@@ -36,7 +37,6 @@ extern obj_getattr_opt
 extern obj_richcompare_bool
 extern set_exception
 extern str_from_cstr_heap
-extern sys_modules_dict
 extern tuple_new
 
 ; Mirror of PyElementObject from elementtree.asm
@@ -791,7 +791,7 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     lea rdi, [rel et_s_ep_mod]
     call str_from_cstr_heap
     mov [rbp - ECP_STR], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get                       ; err: checked via current_exception
     test rax, rax
@@ -805,7 +805,7 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     call import_module
     ERR_NULL .fail_str
     DECREF_V rax, rcx
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - ECP_STR]
     call dict_get                       ; err: checked below
     test rax, rax

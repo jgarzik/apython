@@ -7,6 +7,7 @@
 ; dump(), dumps(), load() and loads() make one of their own and need no turn.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "methodinit.inc"
@@ -80,7 +81,6 @@ extern str_from_cstr_heap
 extern str_intern_cstr
 extern str_method_split
 extern str_type
-extern sys_modules_dict
 extern tuple_new
 extern tuple_type
 extern type_call
@@ -462,7 +462,7 @@ DEF_FUNC pk_import, PIM_FRAME
     call import_module
     ERR_NULL .fail
     DECREF_V rax, rcx
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - PIM_NAME]
     call pk_get_item_absent_ok  ; err: passed on
     test rax, rax

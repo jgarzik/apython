@@ -2,6 +2,7 @@
 ; Parses argv, loads .pyc, creates frame, runs bytecode
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "compiler.inc"
 %include "errno.inc"
@@ -32,7 +33,6 @@ extern fatal_error
 extern obj_decref
 extern str_from_cstr_heap
 extern module_new
-extern sys_modules_dict
 extern sys_module_obj
 extern sys_write
 extern stat
@@ -775,13 +775,12 @@ DEF_FUNC main, 8
 
     ; Set __builtins__ in globals to the builtins module (CPython __main__ contract)
     extern builtins_dict_global
-    extern builtins_module_obj
-    lea rdi, [rel __builtins__cstr]
+        lea rdi, [rel __builtins__cstr]
     call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    mov rdx, [rel builtins_module_obj]
+    INTERP_GET rdx, builtins
     call dict_set_str
     pop rdi
     call obj_decref
@@ -798,7 +797,7 @@ DEF_FUNC main, 8
     call module_new
     push rax                    ; save module object
     ; Register in sys.modules
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rsp + 8]         ; key = "__main__" str
     mov rdx, rax               ; value = module object
     call dict_set_str
@@ -1353,7 +1352,7 @@ DEF_FUNC main, 8
     ; sre_match_groupdict_method and is fixed; this order is kept because
     ; dropping the users before the object they borrow from is right anyway,
     ; and it stops the next such bug from being a crash at teardown.
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     call obj_decref
 
     test r14, r14
