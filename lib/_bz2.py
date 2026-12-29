@@ -52,8 +52,11 @@ class _Stream:
 
     _lock = None
 
+    _kind = "Stream"
+
     def __init__(self, mode, level):
         self._handle = -1
+        self._errored = False
         self._lock = _threadcore.internal_lock_new()
         try:
             self._handle = _bz2core.stream_new(mode, level)
@@ -63,9 +66,15 @@ class _Stream:
     def _feed(self, data, action, max_length=-1):
         if self._handle < 0:
             raise ValueError("stream is already finished")
+        if self._errored:
+            # CPython keeps the stream's state in C and refuses to call
+            # libbzip2 again; a second feed on the dead state smashes the
+            # stack inside BZ2_decompress.
+            raise ValueError(f"{self._kind} is unusable after a previous error")
         try:
             return _bz2core.stream_feed(self._handle, data, action, max_length)
         except ValueError as e:
+            self._errored = True
             raise _translate(e) from None
 
     def _close_unlocked(self):
@@ -93,6 +102,7 @@ class _Stream:
 
 @_opaque_type
 class BZ2Compressor(_Stream):
+    _kind = "Compressor"
     """Incremental bzip2 compression.
 
     compress() returns whatever is ready, which for bzip2 is usually nothing
@@ -126,6 +136,7 @@ class BZ2Compressor(_Stream):
 
 @_opaque_type
 class BZ2Decompressor(_Stream):
+    _kind = "Decompressor"
     """Incremental bzip2 decompression.
 
     `needs_input` is False while a max_length call has left input parked in
@@ -162,7 +173,15 @@ class BZ2Decompressor(_Stream):
             if self._handle < 0:
                 _check_buffer(data)
                 return b""
-            out = self._feed(data, _BZ_RUN, max_length)
+            try:
+                out = self._feed(data, _BZ_RUN, max_length)
+            except Exception:
+                # The core's needs_input is stale on an error path: the
+                # stream is unusable, so it wants no more input and has
+                # not reached the end.
+                self.needs_input = False
+                self.eof = False
+                raise
             self._refresh()
             return out
 
