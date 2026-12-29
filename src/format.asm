@@ -348,10 +348,11 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ja .fs_prec_too_big
     ; And a precision is a buffer, the same as a width: float_format_spec
     ; renders through snprintf, whose answer is an int, and a precision near
-    ; INT_MAX makes it return -1 rather than a length.  The last few
-    ; hundred below it are refused for that.
-    cmp r15, 0x7FFFFFFF - 400
-    ja .fs_width_too_big
+    ; INT_MAX makes it return -1 rather than a length.  CPython's bound is
+    ; DOUBLE_TO_STRING_PRECISION_MAX, INT_MAX - 1024, and it is refused
+    ; before any output buffer size is computed from the precision.
+    cmp r15, 0x7FFFFFFF - 1024
+    ja .fs_prec_too_big
     lea rdi, [r15*2]
     call mem_fits
     ERR_NULL .fs_fail
@@ -884,9 +885,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_prec_too_big:
     CSTRING r15, "precision too big"
     jmp .fs_bad_spec_of_type
-.fs_width_too_big:
-    extern exc_MemoryError_type
-    FAIL exc_MemoryError_type, "", .fs_fail
 .fs_complex_zero_pad:
     FAIL exc_ValueError_type, "Zero padding is not allowed in complex format specifier", .fs_fail
 .fs_complex_equals_align:

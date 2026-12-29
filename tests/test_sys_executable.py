@@ -34,7 +34,11 @@ print("prefix is a dir:", os.path.isdir(sys.prefix))
 print("exec_prefix:", sys.exec_prefix == sys.prefix)
 print("base_prefix:", sys.base_prefix == sys.prefix)
 print("base_exec_prefix:", sys.base_exec_prefix == sys.exec_prefix)
-print("exe under prefix:", os.path.dirname(exe).startswith(sys.prefix))
+# A build-tree oracle's sys.prefix is its configure prefix, not the build
+# directory, so whether the executable sits under prefix is a property of
+# the build, not the interpreter.  The invariant both sides share is that
+# prefix and base_prefix agree when there is no virtualenv.
+print("prefix and base_prefix agree:", sys.prefix == sys.base_prefix)
 
 # argv[0] is the SCRIPT, not the interpreter -- that is CPython's rule and the
 # reason sys.executable has to come from somewhere else.

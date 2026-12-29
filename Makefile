@@ -136,7 +136,12 @@ CC = cc
 # -z relro -z now: Full RELRO so the GOT is read-only after startup.
 # --fatal-warnings: a link warning (an executable-stack note, a common
 # symbol, a missing note) fails the build instead of scrolling past.
-LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--fatal-warnings -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
+# EXPAT_DIR: prefix of a libexpat >= 2.7.2 (the AllocTracker setters need
+# it; the system 2.6.1 does not export them).  Empty = system libexpat.
+EXPAT_DIR ?=
+comma := ,
+EXPAT_LDFLAGS = $(if $(EXPAT_DIR),-L$(EXPAT_DIR)/lib -Wl$(comma)-rpath$(comma)$(EXPAT_DIR)/lib)
+LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--fatal-warnings $(EXPAT_LDFLAGS) -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
 
 # Source files.  Everything the interpreter is built from lives under src/:
 # the eval loop and runtime at the top, then objects, methods and opcode
@@ -335,7 +340,7 @@ check-syntax: $(TARGET)
 # apython is handed the .py and compiles it itself.  Ratchets against
 # tests/compile_floor.txt.
 check-source: $(TARGET) lib-pyc
-	@bash tests/source_probe.sh
+	@PYTHON=$$(test -x $(CPYTHON_BIN) && echo $(CPYTHON_BIN) || echo python3) bash tests/source_probe.sh
 
 # How much of CPython 3.12's own Lib/ can we import?  Ratchets against
 # tests/stdlib_floor.txt.  Needs a CPython source checkout; set CPYTHON_LIB

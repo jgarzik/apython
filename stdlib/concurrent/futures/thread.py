@@ -79,15 +79,25 @@ def _worker(executor_reference, work_queue, initializer, initargs):
             return
     try:
         while True:
+            # Claim idle before checking the queue, so a submit() racing
+            # this worker sees it idle and does not spin a second thread
+            # (apython: free-threaded, so the window between run() and
+            # release() is a real race; CPython's GIL hides it).
+            executor = executor_reference()
+            if executor is not None:
+                executor._idle_semaphore.release()
             try:
                 work_item = work_queue.get_nowait()
             except queue.Empty:
-                # attempt to increment idle count if queue is empty
-                executor = executor_reference()
-                if executor is not None:
-                    executor._idle_semaphore.release()
                 del executor
                 work_item = work_queue.get(block=True)
+            else:
+                # Work was found: undo the idle claim.  Non-blocking: a
+                # submit() may have consumed the release already, and
+                # blocking here would deadlock against the next release.
+                if executor is not None:
+                    executor._idle_semaphore.acquire(timeout=0)
+                del executor
 
             if work_item is not None:
                 work_item.run()
@@ -183,7 +193,10 @@ class ThreadPoolExecutor(_base.Executor):
 
     def _adjust_thread_count(self):
         # if idle threads are available, don't spin new threads
-        if self._idle_semaphore.acquire(timeout=0):
+        # apython: free-threaded, so a worker may be between work_item.run()
+        # and its idle release when submit() wakes; wait briefly for the
+        # release before spinning a second thread for the same work.
+        if self._idle_semaphore.acquire(timeout=0.05):
             return
 
         # When the executor gets lost, the weakref callback will wake up

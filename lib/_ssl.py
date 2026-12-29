@@ -170,7 +170,7 @@ _OPENSSL_API_VERSION = OPENSSL_VERSION_INFO
 
 _M_TLS, _M_TLS_CLIENT, _M_TLS_SERVER, _M_BIO_MEM = 0, 1, 2, 3
 _M_TLSv1, _M_TLSv1_1, _M_TLSv1_2 = 4, 5, 6
-_CB_PASSWORD, _CB_ALPN, _CB_HELLO, _CB_KEYLOG, _CB_MSG = 0, 1, 2, 3, 4
+_CB_PASSWORD, _CB_ALPN, _CB_HELLO, _CB_KEYLOG, _CB_MSG, _CB_VERIFY = 0, 1, 2, 3, 4, 5
 
 _SSL_VERIFY_NONE = 0
 _SSL_VERIFY_PEER = 1
@@ -600,7 +600,7 @@ class _SSLContext(metaclass=_ImmutableType):
             mode = _SSL_VERIFY_PEER | _SSL_VERIFY_FAIL_IF_NO_PEER_CERT
         else:
             raise ValueError("invalid value for verify_mode")
-        _c.SSL_CTX_set_verify(self._h, mode, -1)
+        _c.SSL_CTX_set_verify(self._h, mode, _CB_VERIFY)
 
     @property
     def verify_mode(self):

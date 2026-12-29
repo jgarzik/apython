@@ -47,6 +47,12 @@ extern malloc
 extern free
 extern dlsym
 extern obj_as_index
+extern dunder_operand_is_real
+extern float_to_f64
+extern XML_SetBillionLaughsAttackProtectionActivationThreshold
+extern XML_SetBillionLaughsAttackProtectionMaximumAmplification
+extern XML_SetAllocTrackerActivationThreshold
+extern XML_SetAllocTrackerMaximumAmplification
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -184,6 +190,7 @@ pn_error_string:    db "ErrorString", 0
 pn_set_handler:     db "parser_set_handler", 0
 pn_parse:           db "parser_parse", 0
 pn_set_flag:        db "parser_set_flag", 0
+pn_set_protection:  db "parser_set_protection", 0
 pn_parser_base:     db "parser_base", 0
 pn_expat_version:   db "EXPAT_VERSION", 0
 pn_features:        db "features", 0
@@ -1182,6 +1189,7 @@ DEF_FUNC pyexpat_module_create, PM_FRAME
     MODULE_ADD_FUNC px_set_handler,   pn_set_handler
     MODULE_ADD_FUNC px_parse,         pn_parse
     MODULE_ADD_FUNC px_set_flag,      pn_set_flag
+    MODULE_ADD_FUNC px_set_protection, pn_set_protection
     MODULE_ADD_FUNC px_parser_base,   pn_parser_base
 
     xor edi, edi                ; RTLD_DEFAULT
@@ -1802,6 +1810,133 @@ DEF_FUNC_LOCAL px_set_flag, SF_FRAME
     leave
     ret
 END_FUNC px_set_flag
+
+;; _pyexpatcore.parser_set_protection(handle, which, value) -> 1 or 0
+;;
+;; The Expat >= 2.4/2.7 attack-protection setters, in CPython's order:
+;;   0 BillionLaughs activation threshold (unsigned long long)
+;;   1 BillionLaughs maximum amplification (float)
+;;   2 AllocTracker activation threshold (unsigned long long)
+;;   3 AllocTracker maximum amplification (float)
+;; Argument conversion raises TypeError/ValueError/OverflowError as the
+;; clinic unsigned_long_long/float converters do; the setter's XML_FALSE
+;; answers 0 and lib/pyexpat.py words it, because a non-root parser and an
+;; out-of-range factor share the one return value.
+SP_ARGS  equ 8
+SP_H     equ 16
+SP_WHICH equ 24
+SP_SAVED equ 32
+SP_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL px_set_protection, SP_FRAME
+    mov [rbp - SP_SAVED], rsp
+    and rsp, -16
+    mov [rbp - SP_ARGS], rdi
+    cmp rsi, 3
+    jne .nargs
+    xor esi, esi
+    call px_arg_int
+    ERR_M1 .fail
+    mov rdi, rax
+    call px_handle_at
+    ERR_NULL .fail
+    mov [rbp - SP_H], rax
+    mov rdi, [rbp - SP_ARGS]
+    mov esi, 1
+    call px_arg_int
+    ERR_M1 .fail
+    test rax, rax
+    js .bad_flag
+    cmp rax, 4
+    jae .bad_flag
+    mov [rbp - SP_WHICH], rax
+    mov rdi, [rbp - SP_ARGS]
+    mov rdi, [rdi + 16]
+    cmp qword [rbp - SP_WHICH], 1
+    je .amplification
+    cmp qword [rbp - SP_WHICH], 3
+    je .amplification
+    ; threshold: unsigned long long
+    call obj_as_index
+    ERR_M1 .fail
+    test rax, rax
+    js .negative
+    mov rcx, rax
+    shr rcx, 63
+    jnz .overflow
+    mov rdi, [rbp - SP_H]
+    mov rdi, [rdi + PxHandle.parser]
+    mov rsi, rax
+    cmp qword [rbp - SP_WHICH], 0
+    je .bl_threshold
+    call XML_SetAllocTrackerActivationThreshold wrt ..plt
+    jmp .done
+.bl_threshold:
+    call XML_SetBillionLaughsAttackProtectionActivationThreshold wrt ..plt
+    jmp .done
+.amplification:
+    call dunder_operand_is_real
+    test eax, eax
+    jz .not_number
+    mov rdi, [rbp - SP_ARGS]
+    mov rdi, [rdi + 16]
+    call float_to_f64
+    mov rdi, [rbp - SP_H]
+    mov rdi, [rdi + PxHandle.parser]
+    cvtsd2ss xmm0, xmm0       ; the setters take a C float, not a double
+    cmp qword [rbp - SP_WHICH], 1
+    je .bl_amplification
+    call XML_SetAllocTrackerMaximumAmplification wrt ..plt
+    jmp .done
+.bl_amplification:
+    call XML_SetBillionLaughsAttackProtectionMaximumAmplification wrt ..plt
+.done:
+    movsxd rdi, eax
+    call val_from_i64
+    mov rsp, [rbp - SP_SAVED]
+    leave
+    ret
+.not_number:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "a float is required"
+    call set_exception
+    xor eax, eax
+    mov rsp, [rbp - SP_SAVED]
+    leave
+    ret
+.negative:
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "unsigned long long expected"
+    call set_exception
+    xor eax, eax
+    mov rsp, [rbp - SP_SAVED]
+    leave
+    ret
+.overflow:
+    lea rdi, [rel exc_OverflowError_type]
+    CSTRING rsi, "Python int too large to convert to C unsigned long long"
+    call set_exception
+    xor eax, eax
+    mov rsp, [rbp - SP_SAVED]
+    leave
+    ret
+.bad_flag:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel px_e_flag]
+    call set_exception
+    xor eax, eax
+    mov rsp, [rbp - SP_SAVED]
+    leave
+    ret
+.nargs:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel px_e_nargs]
+    call set_exception
+.fail:
+    mov rsp, [rbp - SP_SAVED]
+    xor eax, eax
+    leave
+    ret
+END_FUNC px_set_protection
 
 ;; _pyexpatcore.parser_base(handle[, base]) -> URL string or None
 ;; Expat copies the base URL for use in later entity callbacks.

@@ -1,7 +1,14 @@
 """Differential tests for native readline bindings."""
 
 import os
-import readline
+
+try:
+    import readline
+except ImportError:
+    # A build-tree oracle has no readline until its extension modules
+    # are built; the probe adds build/lib.* to PYTHONPATH when it can.
+    print("no readline")
+    raise SystemExit(0)
 import tempfile
 
 
