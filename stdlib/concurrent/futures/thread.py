@@ -193,15 +193,10 @@ class ThreadPoolExecutor(_base.Executor):
 
     def _adjust_thread_count(self):
         # if idle threads are available, don't spin new threads
-        if self._idle_semaphore.acquire(timeout=0):
-            return
         # apython: free-threaded, so a worker may be between work_item.run()
-        # and its idle release when submit() wakes; sleep briefly and retry
-        # before spinning a second thread for the same work.  sleep(0)
-        # does not yield on a multicore box.
-        import time
-        time.sleep(0.001)
-        if self._idle_semaphore.acquire(timeout=0):
+        # and its idle release when submit() wakes; wait briefly for the
+        # release before spinning a second thread for the same work.
+        if self._idle_semaphore.acquire(timeout=0.05):
             return
 
         # When the executor gets lost, the weakref callback will wake up
