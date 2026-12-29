@@ -59,7 +59,8 @@ DEF_FUNC interp_new
 
     ; register
     RT_LOCK_GATED interp_list_lock
-    cmp qword [rel interp_list_n], [rel interp_list_cap]
+    mov rax, [rel interp_list_n]
+    cmp rax, [rel interp_list_cap]
     jb .have_room
     mov rax, [rel interp_list_cap]
     shl rax, 1
@@ -83,6 +84,7 @@ DEF_FUNC interp_new
     mov rax, r12
     pop r12
     pop rbx
+    leave
     ret
 .fail_unlock:
     RT_UNLOCK_GATED interp_list_lock
@@ -90,6 +92,7 @@ DEF_FUNC interp_new
     xor eax, eax
     pop r12
     pop rbx
+    leave
     ret
 END_FUNC interp_new
 
