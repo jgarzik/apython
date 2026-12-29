@@ -17,6 +17,7 @@
 ; tp_mro answers here too -- the synthesis lives there.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "builtindoc.inc"
 %include "value.inc"
@@ -1343,8 +1344,8 @@ DEF_FUNC type_setattr
     ; __type_params__ on a heaptype emits object.__setattr__(type, name, value).
     test rdx, rdx
     jz .ts_not_special_audit
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .ts_not_special_audit
     test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .ts_not_special_audit

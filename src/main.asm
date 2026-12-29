@@ -938,8 +938,8 @@ DEF_FUNC main, 8
     ; Emit PEP 578 cpython.run_file / cpython.run_stdin / cpython.run_command
     ; (run_module is emitted in _runmodule.py, run_startup/interactivehook/
     ; interactive run_stdin in _repl.py).
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .run_audit_done
     mov rax, [rel cmd_source]
     test rax, rax

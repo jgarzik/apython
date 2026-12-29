@@ -40,6 +40,7 @@
 ; not a leak to be fixed.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 
@@ -72,9 +73,9 @@ DEF_FUNC_LOCAL si_grow, SG_FRAME
     push rbx
     push r12
 
-    mov rax, [rel si_slots]
+    INTERP_GET rax, intern_slots
     mov [rbp - SG_OLD], rax
-    mov rax, [rel si_capacity]
+    INTERP_GET rax, intern_cap
     mov [rbp - SG_OLDCAP], rax
 
     ; Eight slots to begin with, then double.
@@ -104,8 +105,8 @@ DEF_FUNC_LOCAL si_grow, SG_FRAME
     jmp .sg_zero
 .sg_zeroed:
 
-    mov [rel si_slots], r12
-    mov [rel si_capacity], rbx
+    INTERP_SET intern_slots, r12, rcx
+    INTERP_SET intern_cap, rbx, rcx
 
     ; Re-file the previous entries.
     mov rax, [rbp - SG_OLD]
@@ -161,7 +162,7 @@ DEF_FUNC_LOCAL si_lookup, SL_FRAME
     push rbx
     push r12
     push r13
-    mov rbx, [rel si_capacity]
+    INTERP_GET rbx, intern_cap
     test rbx, rbx
     jz .sl_miss
     mov [rbp - SL_DATA], rdi          ; data
@@ -171,7 +172,7 @@ DEF_FUNC_LOCAL si_lookup, SL_FRAME
     mov r12, rdx
     and r12, rbx                ; the slot being probed
 .sl_probe:
-    mov rax, [rel si_slots]
+    INTERP_GET rax, intern_slots
     mov r13, [rax + r12*8]
     test r13, r13
     jz .sl_miss
@@ -213,11 +214,11 @@ END_FUNC si_lookup
 ;; the key is known to be absent -- on a fresh insert, and while re-filing.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL si_place
-    mov rcx, [rel si_capacity]
+    INTERP_GET rcx, intern_cap
     dec rcx                         ; the mask; the capacity is a power of two
     mov rax, rsi
     and rax, rcx
-    mov r8, [rel si_slots]
+    INTERP_GET r8, intern_slots
 .sp_probe:
     cmp qword [r8 + rax*8], 0
     je .sp_found
@@ -299,14 +300,15 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     test rax, rax
     jnz .sib_shared
 
-    RT_LOCK_GATED strintern_lock
+    INTERP_LOCK intern_lock
 
     ; Grow when the table is more than half full, so the probe path stays
     ; short.  There are no tombstones, so this is the only thing that grows it.
-    mov rax, [rel si_used]
+    INTERP_GET rax, intern_used
     inc rax
     shl rax, 1
-    cmp rax, [rel si_capacity]
+    INTERP_GET rcx, intern_cap
+    cmp rax, rcx
     jbe .sib_search
     call si_grow
     test eax, eax
@@ -323,7 +325,7 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     mov rbx, rax
     mov rdi, rax
     call obj_incref
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
     mov rax, rbx
     jmp .sib_return
 
@@ -365,8 +367,8 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     mov rdi, rbx
     mov rsi, [rbp - SIB_HASH]
     call si_place
-    inc qword [rel si_used]
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_INC intern_used, rcx
+    INTERP_UNLOCK intern_lock
     mov rax, rbx
 
 .sib_return:
@@ -376,7 +378,7 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     ret
 
 .sib_unlock_plain:
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
 .sib_plain:
     ; The table could not take it.  An ordinary string is still a correct
     ; answer; it is only not a shared one.
@@ -454,11 +456,12 @@ DEF_FUNC str_intern, SINT_FRAME
 .sint_not_char:
 
     ; Same growth rule as str_intern_bytes: never past half full.
-    RT_LOCK_GATED strintern_lock
-    mov rax, [rel si_used]
+    INTERP_LOCK intern_lock
+    INTERP_GET rax, intern_used
     inc rax
     shl rax, 1
-    cmp rax, [rel si_capacity]
+    INTERP_GET rcx, intern_cap
+    cmp rax, rcx
     jbe .sint_search
     call si_grow
     test eax, eax
@@ -476,7 +479,7 @@ DEF_FUNC str_intern, SINT_FRAME
     mov rbx, rax
     mov rdi, rbx
     call obj_incref
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
     mov rax, rbx
     pop r12
     pop rbx
@@ -484,7 +487,7 @@ DEF_FUNC str_intern, SINT_FRAME
     ret
 
 .sint_unlock_asis:
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
 .sint_asis:
     mov rdi, rbx
     call obj_incref
@@ -501,11 +504,11 @@ DEF_FUNC str_intern, SINT_FRAME
     INCREF rdi
     mov rsi, [rbp - SINT_HASH]
     call si_place
-    inc qword [rel si_used]
+    INTERP_INC intern_used, rcx
     mov rbx, [rbp - SINT_SELF]
     mov rdi, rbx
     call obj_incref
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
     mov rax, rbx
     pop r12
     pop rbx
@@ -528,7 +531,7 @@ DEF_FUNC str_interned_or_self, SINT_FRAME
     jne .own
     call obj_hash               ; err: an exact str's
     mov [rbp - SINT_HASH], rax
-    RT_LOCK_GATED strintern_lock
+    INTERP_LOCK intern_lock
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
     mov rdx, [rbp - SINT_HASH]
@@ -539,7 +542,7 @@ DEF_FUNC str_interned_or_self, SINT_FRAME
     mov rdi, rax
     call obj_incref
 .release:
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
     mov rax, r12
     test rax, rax
     jnz .out
@@ -656,12 +659,12 @@ DEF_FUNC str_is_interned, SII_FRAME
     call str_hash_bytes
     mov rdx, rax
 .sii_lookup:
-    RT_LOCK_GATED strintern_lock
+    INTERP_LOCK intern_lock
     mov rdi, [rbp - SII_SELF]
     mov rsi, [rdi + PyStrObject.ob_size]
     lea rdi, [rdi + PyStrObject.data]
     call si_lookup
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
 .sii_answer:
     xor ecx, ecx
     cmp rax, [rbp - SII_SELF]
@@ -679,15 +682,15 @@ DEF_FUNC str_intern_count, 0
     push rbx
     push r12
     mov ebx, edi
-    RT_LOCK_GATED strintern_lock
+    INTERP_LOCK intern_lock
     test ebx, ebx
     jnz .count_immortal
-    mov rax, [rel si_used]
+    INTERP_GET rax, intern_used
     jmp .unlock
 .count_immortal:
     xor eax, eax
-    mov rcx, [rel si_capacity]
-    mov r12, [rel si_slots]
+    INTERP_GET rcx, intern_cap
+    INTERP_GET r12, intern_slots
     test r12, r12
     jz .unlock
     xor edx, edx
@@ -704,7 +707,7 @@ DEF_FUNC str_intern_count, 0
     inc rdx
     jmp .imm_loop
 .unlock:
-    RT_UNLOCK_GATED strintern_lock
+    INTERP_UNLOCK intern_lock
     pop r12
     pop rbx
     leave
@@ -728,9 +731,3 @@ si_name_chars:
 %endrep
 
 section .bss
-alignb 64
-strintern_lock: resd 1
-alignb 8
-si_slots:    resq 1         ; PyStrObject*[capacity]; NULL is empty
-si_capacity: resq 1         ; a power of two, or 0 before the first insert
-si_used:     resq 1

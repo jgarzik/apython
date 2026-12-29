@@ -9,6 +9,7 @@
 %include "attach.inc"
 %include "posixpath.inc"
 %include "src/include/threadstate.inc"
+%include "src/include/interpstate.inc"
 %include "src/include/value.inc"
 %include "errno.inc"
 %include "audit.inc"
@@ -19,7 +20,6 @@ extern posix_off_arg
 extern posix_int_arg
 extern audit_emit_typed
 extern audit_posix_path_val
-extern audit_hook_count
 extern ap_memcpy
 
 extern dict_set_str
@@ -1009,7 +1009,8 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     mov [rbp - XA_FLAGS], rax
 
 .sxa_do:
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .sxa_no_audit
     mov rdi, [rbp - XA_VLEN]
     call bytes_new

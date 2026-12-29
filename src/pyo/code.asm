@@ -1,6 +1,7 @@
 ; pyo/code.asm - Code object type
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "opcodes.inc"
 
@@ -2434,8 +2435,8 @@ CAN_FRAME equ 96                ; + 2 pushes = 112, 16-aligned
 DEF_FUNC_LOCAL code_audit_new, CAN_FRAME
     push rbx
     push r12
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .can_ok
 
     mov [rbp - CAN_SPEC], rdi

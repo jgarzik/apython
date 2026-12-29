@@ -64,4 +64,37 @@ ISF_GIL_DISABLED   equ 2
     mov [%3 + InterpState.%1], %2
 %endmacro
 
+; Increment a qword field of the current interpreter, through scratch %2.
+%macro INTERP_INC 2
+    mov %2, [gs:ThreadState.interp]
+    inc qword [%2 + InterpState.%1]
+%endmacro
+
+; Gated futex lock on a resd field of the current interpreter.
+%macro INTERP_LOCK 1
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je %%skip
+    push rdi
+    mov rdi, [gs:ThreadState.interp]
+    lea rdi, [rdi + InterpState.%1]
+    extern rt_mutex_lock_p
+    call rt_mutex_lock_p
+    pop rdi
+%%skip:
+%endmacro
+
+%macro INTERP_UNLOCK 1
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je %%skip
+    push rdi
+    mov rdi, [gs:ThreadState.interp]
+    lea rdi, [rdi + InterpState.%1]
+    extern rt_mutex_unlock_p
+    call rt_mutex_unlock_p
+    pop rdi
+%%skip:
+%endmacro
+
 %endif ; INTERPSTATE_INC

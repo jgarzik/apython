@@ -52,10 +52,6 @@ audit_lock: dd 0
 
 section .bss
 alignb 8
-global audit_hook_count
-audit_hook_count: resq 1
-audit_hook_cap:   resq 1
-audit_hooks:      resq 1        ; raw C array of PyObject* (NOT a Python list, invisible to gc)
 
 section .text
 
@@ -81,14 +77,15 @@ global audit_emit
 DEF_FUNC audit_emit, AE_FRAME
     push rbx
     push r12
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ae_fast_ok
 
     mov [rbp - AE_EV], rdi
     mov [rbp - AE_ARGS], rsi
 
     RT_LOCK_GATED audit_lock
-    mov rbx, [rel audit_hook_count]
+    INTERP_GET rbx, audit_count
     test rbx, rbx
     jz .ae_unlock_ok
     mov [rbp - AE_CNT], rbx
@@ -96,7 +93,7 @@ DEF_FUNC audit_emit, AE_FRAME
     shl rdi, 3
     call ap_malloc
     mov [rbp - AE_SNAP], rax
-    mov rsi, [rel audit_hooks]
+    INTERP_GET rsi, audit_hooks
     xor ecx, ecx
 .ae_copy:
     cmp rcx, rbx
@@ -238,7 +235,8 @@ global audit_emit_cstr_n
 DEF_FUNC audit_emit_cstr_n, AEC_FRAME
     push rbx
     push r12
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .aecn_ok
     mov [rbp - AEC_VALS], rsi
     mov [rbp - AEC_N], rdx
@@ -284,7 +282,8 @@ END_FUNC audit_emit_cstr_n
 ;; Fails: -1
 global audit_emit_cstr0
 DEF_FUNC audit_emit_cstr0
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ok0
     xor esi, esi
     xor edx, edx
@@ -303,7 +302,8 @@ AE1_A0    equ 8
 AE1_FRAME equ 16
 global audit_emit_cstr1
 DEF_FUNC audit_emit_cstr1, AE1_FRAME
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ok1
     mov [rbp - AE1_A0], rsi
     lea rsi, [rbp - AE1_A0]
@@ -324,7 +324,8 @@ AE2_A1    equ 8
 AE2_FRAME equ 16
 global audit_emit_cstr2
 DEF_FUNC audit_emit_cstr2, AE2_FRAME
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ok2
     mov [rbp - AE2_A0], rsi
     mov [rbp - AE2_A1], rdx
@@ -347,7 +348,8 @@ AE3_A2    equ 8
 AE3_FRAME equ 32
 global audit_emit_cstr3
 DEF_FUNC audit_emit_cstr3, AE3_FRAME
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ok3
     mov [rbp - AE3_A0], rsi
     mov [rbp - AE3_A1], rdx
@@ -372,7 +374,8 @@ AE4_A3    equ 8
 AE4_FRAME equ 32
 global audit_emit_cstr4
 DEF_FUNC audit_emit_cstr4, AE4_FRAME
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ok4
     mov [rbp - AE4_A0], rsi
     mov [rbp - AE4_A1], rdx
@@ -429,7 +432,8 @@ global audit_emit_typed
 DEF_FUNC audit_emit_typed, AET_FRAME
     push rbx
     push r12
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .aet_fast_ok
 
     mov [rbp - AET_EV], rdi
@@ -551,7 +555,8 @@ DEF_FUNC sys_audit_fn, SAF_FRAME
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .saf_type
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .saf_ret_none
 
     mov [rbp - SAF_ARGS], rdi
@@ -636,10 +641,11 @@ DEF_FUNC sys_addaudithook_fn, SAA_FRAME
 
 .saa_append:
     RT_LOCK_GATED audit_lock
-    mov rcx, [rel audit_hook_count]
-    cmp rcx, [rel audit_hook_cap]
+    INTERP_GET rcx, audit_count
+    INTERP_GET rdx, audit_cap
+    cmp rcx, rdx
     jb .saa_store
-    mov rdx, [rel audit_hook_cap]
+    INTERP_GET rdx, audit_cap
     test rdx, rdx
     jnz .saa_grow
     mov edx, 8
@@ -647,19 +653,19 @@ DEF_FUNC sys_addaudithook_fn, SAA_FRAME
 .saa_grow:
     shl rdx, 1
 .saa_alloc:
-    mov [rel audit_hook_cap], rdx
-    mov rdi, [rel audit_hooks]
+    INTERP_SET audit_cap, rdx, rcx
+    INTERP_GET rdi, audit_hooks
     mov rsi, rdx
     shl rsi, 3
     call ap_realloc
-    mov [rel audit_hooks], rax
+    INTERP_SET audit_hooks, rax, rcx
 .saa_store:
-    mov rax, [rel audit_hooks]
-    mov rcx, [rel audit_hook_count]
+    INTERP_GET rax, audit_hooks
+    INTERP_GET rcx, audit_count
     mov rdx, [rbp - SAA_HOOK]
     INCREF_V rdx, r8
     mov [rax + rcx*8], rdx
-    inc qword [rel audit_hook_count]
+    INTERP_INC audit_count, rcx
     RT_UNLOCK_GATED audit_lock
 
 .saa_ret_none:

@@ -17,6 +17,7 @@
 
 %include "object.inc"
 %include "macros.inc"
+%include "interpstate.inc"
 %include "value.inc"
 
 extern str_data_cmp
@@ -321,8 +322,8 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
 
     ; The default is this printer wearing a builtin's clothes; skip building
     ; the structseq only when no audit hooks are installed.
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     jne .tph_call_hook
     mov rax, [rbx + PyObject.ob_type]
     IS_TYPE rax, builtin_func_type

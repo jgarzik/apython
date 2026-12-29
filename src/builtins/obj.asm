@@ -6,6 +6,7 @@
 ; args borrowed, return a new reference.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "attach.inc"
 %include "clinic.inc"
@@ -75,8 +76,8 @@ DEF_FUNC builtin_id, BID_FRAME
 
 .id_audit:
     mov [rbp - BID_VAL], rax
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .id_ret
     extern audit_emit_cstr1
     CSTRING rdi, "builtins.id"
@@ -2034,7 +2035,8 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     je .inp_lost_stdout
 
     ; Emit PEP 578 builtins.input(prompt_or_None) with raw prompt object.
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .inp_audit_done
     LOAD_NONE rsi
     cmp qword [rbp - INP_NARGS], 0
@@ -2070,7 +2072,8 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     je .inp_write_prompt
     push rax
     sub rsp, 8
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .inp_rl_no_audit
     mov rsi, rax
     CSTRING rdi, "builtins.input/result"
