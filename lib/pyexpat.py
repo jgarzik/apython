@@ -322,6 +322,28 @@ class xmlparser:
             self._h, _FLAG_INDEX["reparse_deferral"], int(bool(enabled)))
         object.__setattr__(self, "_reparse", enabled)
 
+    def _set_protection(self, which, value, factor):
+        if not _core.parser_set_protection(self._h, which, value):
+            if factor and (value != value or value < 1.0):
+                raise ExpatError("'max_factor' must be at least 1.0")
+            raise ExpatError("parser must be a root parser")
+
+    def SetBillionLaughsAttackProtectionActivationThreshold(self, threshold, /):
+        """Set the output-byte threshold activating billion-laughs protection."""
+        self._set_protection(0, threshold, False)
+
+    def SetBillionLaughsAttackProtectionMaximumAmplification(self, max_factor, /):
+        """Set the maximum amplification factor for billion-laughs protection."""
+        self._set_protection(1, max_factor, True)
+
+    def SetAllocTrackerActivationThreshold(self, threshold, /):
+        """Set the allocated-byte threshold activating alloc-tracker protection."""
+        self._set_protection(2, threshold, False)
+
+    def SetAllocTrackerMaximumAmplification(self, max_factor, /):
+        """Set the maximum amplification factor for alloc-tracker protection."""
+        self._set_protection(3, max_factor, True)
+
     def SetParamEntityParsing(self, flag, /):
         """Select whether Expat parses external parameter entities."""
         return _core.parser_set_flag(
