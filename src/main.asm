@@ -65,6 +65,9 @@ DEF_FUNC main, 8
     mov r15, rsi
     lea rdi, [rel main_tstate]
     call tstate_install
+    extern interp_new
+    call interp_new            ; the main interpreter; id 1
+    mov [gs:ThreadState.interp], rax
     extern rt_init
     call rt_init               ; this thread is the main one, and holds the GIL
     ; Match CPython Py_PreInitialize: initialize LC_CTYPE from the environment

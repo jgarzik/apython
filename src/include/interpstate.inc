@@ -1,0 +1,55 @@
+; interpstate.inc - the one interpreter state, reached through gs
+;
+; ThreadState (threadstate.inc) is per-thread execution state.  InterpState
+; is per-interpreter: everything mutable that belongs to one interpreter
+; rather than to the process.  A thread reaches it through
+; ThreadState.interp; a subinterpreter's thread installs its own
+; ThreadState pointing at its own InterpState.
+;
+; Process-global (stays a [rel global]): allocator, pool, GC generations,
+; opcode tables, v_f64_off, pathconfig buffers, C-library state.
+; Rule: mutable and interpreter-owned -> field here; read-only or a
+; process resource -> global.
+
+%ifndef INTERPSTATE_INC
+%define INTERPSTATE_INC
+
+%include "threadstate.inc"
+
+struc InterpState
+    .id:            resq 1  ; unique, never reused; main is 1
+    .lock:          resd 1  ; leaf lock: interpreter lifecycle only
+    .flags:         resq 1  ; ISF_* below
+    .sys_modules:   resq 1  ; dict: this interpreter's sys.modules
+    .builtins:      resq 1  ; builtins module object
+    .builtin_cache: resq 1  ; builtin module dicts, per interpreter
+    .import_time_level: resq 1
+    .import_time_accum: resq 1
+    .intern_lock:   resd 1
+    .intern_slots:  resq 1  ; intern table
+    .intern_cap:    resq 1
+    .intern_used:   resq 1
+    .type_cache:    resq 1  ; per-interpreter type versions
+    .dunder_lock:   resd 1
+    .dunder_keys:   resq 1
+    .dunder_vals:   resq 1
+    .gc_roots:      resq 1  ; GC root list for this interpreter
+    .audit_lock:    resd 1
+    .audit_hooks:   resq 1
+    .audit_cap:     resq 1
+    .audit_count:   resq 1
+    .handles:       resq 1  ; per-interpreter module handle tables
+    .config:        resq 1  ; PyConfig-shaped dict
+    .thread:        resq 1  ; pthread_t of the interpreter's thread
+    .join_lock:     resd 1  ; lifecycle lock for run/destroy handshake
+    .join_cond:     resb 64 ; pthread_cond_t for run/destroy handshake
+    .job:           resq 1  ; pending run job (code Value), or 0
+    .job_done:      resd 1  ; 1 when the job finished
+    .job_exc:       resq 1  ; exception Value from the job, or 0
+    .shutdown:      resd 1  ; 1: interpreter thread exits after current job
+endstruc
+
+ISF_ISOLATED       equ 1
+ISF_GIL_DISABLED   equ 2
+
+%endif ; INTERPSTATE_INC
