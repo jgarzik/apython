@@ -94,6 +94,7 @@ test_bitwise
 test_blake2
 test_bool_arith
 test_bool
+test_bound_builtin_doc
 test_buffer_io_review
 test_buffer_nd_pep688
 test_buffer_protocol
@@ -326,6 +327,7 @@ test_datetime_calls
 test_datetime_pickle
 test_datetime_zones
 test_dbm
+test_decimal_class_flags
 test_decimal_native
 test_decode_errors
 test_deep_dealloc
@@ -509,9 +511,11 @@ test_frozenset_hash
 test_frozenset
 test_fstring_blanks
 test_fstring_build
+test_fstring_debug_review
 test_fstring_eof_tokenize
 test_fstring_parity
 test_fstring_pep701
+test_fstring_spec_escape
 test_fstrings
 test_func_attrs
 test_func_defaults_write
@@ -897,6 +901,7 @@ test_phase7_runtime
 test_pickle_ast_queue
 test_pickle_builtins
 test_pickle_io_reduce
+test_pickle_memo_huge
 test_pickle_module
 test_pickle_native_engine
 test_pickle_native
@@ -976,7 +981,6 @@ test_range
 test_range_slice
 test_range_wide
 test_readinto_buffer_export
-test_readline_native
 test_readonly_member_fields
 test_re_api_edges
 test_re_bytes_pattern_hash

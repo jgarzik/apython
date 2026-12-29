@@ -335,7 +335,7 @@ check-syntax: $(TARGET)
 # apython is handed the .py and compiles it itself.  Ratchets against
 # tests/compile_floor.txt.
 check-source: $(TARGET) lib-pyc
-	@bash tests/source_probe.sh
+	@PYTHON=$$(test -x $(CPYTHON_BIN) && echo $(CPYTHON_BIN) || echo python3) bash tests/source_probe.sh
 
 # How much of CPython 3.12's own Lib/ can we import?  Ratchets against
 # tests/stdlib_floor.txt.  Needs a CPython source checkout; set CPYTHON_LIB

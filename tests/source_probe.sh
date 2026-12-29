@@ -50,10 +50,16 @@ for test_py in "$TESTDIR"/test_*.py; do
 
     # The same oracle the ordinary suite uses: CPython, except for the handful
     # of tests that crash it, which record their expected output instead.
+    # A build-tree oracle keeps its extension modules in build/lib.*;
+    # offer that to the oracle so tests importing them (readline) agree.
+    ORACLE_PP=""
+    for d in "$(dirname "$PYTHON")"/build/lib.*; do
+        [ -d "$d" ] && ORACLE_PP="$d${ORACLE_PP:+:$ORACLE_PP}"
+    done
     if [ -f "$TESTDIR/expected/$name.txt" ]; then
         expected=$(cat "$TESTDIR/expected/$name.txt")
     else
-        expected=$(ulimit -v $ORACLE_VMEM_KIB; timeout 60 $PYTHON "$test_py" 2>&1) || true
+        expected=$(ulimit -v $ORACLE_VMEM_KIB; PYTHONPATH="${ORACLE_PP}${PYTHONPATH:+:$PYTHONPATH}" timeout 60 $PYTHON "$test_py" 2>&1) || true
     fi
 
     # A package under tests/ that exists to be imported from source must not
