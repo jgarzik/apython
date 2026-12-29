@@ -139,6 +139,7 @@ TSTATE_ALLOC            equ (ThreadState_size + 63) & ~63
 ; What start() hands the new thread.
 struc ThreadStart
     .tstate:    resq 1      ; its ThreadState, zeroed
+    .interp:    resq 1      ; the parent's InterpState, inherited
     .bootstrap: resq 1      ; _thread._bootstrap
     .argv:      resq 3      ; function, args, kwargs: the bootstrap's arguments
     .sigmask:   resb 128    ; parent's sigset_t, restored once gs/altstack are live
@@ -234,6 +235,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
 
     mov rdi, [rbx + ThreadStart.tstate]
     call tstate_install
+    mov rax, [rbx + ThreadStart.interp]
+    mov [gs:ThreadState.interp], rax
     extern faulthandler_install_altstack
     call faulthandler_install_altstack
     mov edi, [rel rt_tstate_key]
@@ -534,6 +537,8 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     mov ecx, TSTATE_ALLOC / 8
     xor eax, eax
     rep stosq
+    mov rax, [gs:ThreadState.interp]
+    mov [rbx + ThreadStart.interp], rax
 
     ; Enable free-threaded synchronization BEFORE spawning the worker,
     ; serialized against unlatching via rt_thread_starting.
