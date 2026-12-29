@@ -168,6 +168,7 @@ retest test.test_fcntl.TestFcntl.test_flock_overflow Behavioural Python test gua
 retest test.test_fileio.COtherFileTests.testInvalidFd_overflow Behavioural Python test guarded by cpython_only.
 retest test.test_format.FormatTest.test_optimisations Behavioural Python test guarded by cpython_only.
 retest test.test_format.FormatTest.test_precision_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_format.FormatTest.test_precision_near_int_max Behavioural Python test guarded by cpython_only.
 retest test.test_frame.ClearTest.test_clear_refcycles Behavioural Python test guarded by cpython_only.
 retest test.test_frame.TestIncompleteFrameAreInvisible.test_sneaky_frame_object_teardown Behavioural Python test guarded by cpython_only.
 retest test.test_functools.TestCmpToKeyC.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
