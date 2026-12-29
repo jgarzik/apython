@@ -643,12 +643,12 @@ DEF_FUNC sys_module_init, SMI_FRAME
     call structseq_new
     mov rbx, rax                ; rbx = the version_info object
 
-    ; (3, 12, 12, 'final', 0): the release the vendored stdlib/ is, and so
+    ; (3, 12, 16, 'final', 0): the release the vendored stdlib/ is, and so
     ; the behaviour this interpreter answers for.  version and hexversion say
     ; the same; pyvenv.cfg and every version gate in the stdlib read them.
     SS_SET 0, V_INT(3)
     SS_SET 1, V_INT(12)
-    SS_SET 2, V_INT(12)
+    SS_SET 2, V_INT(16)
     lea rdi, [rel sm_final]
     call str_from_cstr_heap
     mov rdx, rax                ; structseq_set takes over the reference
@@ -935,7 +935,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
 
     mov rdi, [rbp - SMI_TMP]
     lea rsi, [rel sm_hexversion]
-    mov rdx, V_INT(0x030C0CF0)
+    mov rdx, V_INT(0x030C10F0)
     call namespace_set
 
     lea rdi, [rel sm_implementation]
@@ -1332,7 +1332,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
 
     ; Constants CPython has had since 2.x and code reads without asking.
     ; hexversion is the one a version test is usually written against.
-    SYS_ADD_INT sm_hexversion, 0x030C0CF0
+    SYS_ADD_INT sm_hexversion, 0x030C10F0
     SYS_ADD_INT sm_maxunicode, 0x10FFFF
     ; "short" is true: src/dtoa.asm computes the shortest round-tripping
     ; decimal rather than searching for it.
@@ -2364,7 +2364,7 @@ sm_version:      db "version", 0
 ; the implementation is sys.implementation.name, which is "apython";
 ; platform.python_implementation() has no hook for one and answers "CPython".
 ; doc/divergences.md records that.
-sm_version_val:  db "3.12.12 (apython ", VERSION_STR, ") [NASM x86-64]", 0
+sm_version_val:  db "3.12.16 (apython ", VERSION_STR, ") [NASM x86-64]", 0
 sm_version_info: db "version_info", 0
 sm_float_info:   db "float_info", 0
 sm_flags:        db "flags", 0
