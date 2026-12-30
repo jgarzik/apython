@@ -15,6 +15,7 @@
 extern ap_malloc
 extern aligned_alloc
 extern interp_new
+extern interp_list
 extern tstate_install
 extern dict_new
 extern frame_new
@@ -90,18 +91,29 @@ section .text
 DEF_FUNC_LOCAL xx_find
     push rbx
     xor eax, eax
+    test rdi, rdi
+    jnz .scan
+    ; main (id 0) is interp_list[0]
+    mov rax, [rel interp_list]
+    test rax, rax
+    jz .done
+    mov rax, [rax]
+    jmp .done
+.scan:
     cmp qword [rel xx_list_n], 0
     je .done
     mov rbx, [rel xx_list]
     xor ecx, ecx
 .loop:
     cmp rcx, [rel xx_list_n]
-    jae .done
+    jae .miss
     mov rax, [rbx + rcx*8]
     cmp [rax + InterpState.id], rdi
     je .done
     inc rcx
     jmp .loop
+.miss:
+    xor eax, eax
 .done:
     pop rbx
     leave
@@ -148,6 +160,7 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     push r13
     push r14
     mov [rbp - XT_IP], rdi
+    mov qword [rbp - XT_TS], 0
     ; own ThreadState, inheriting this interpreter
     mov edi, 64
     mov esi, (ThreadState_size + 63) & ~63
@@ -177,6 +190,9 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     lea rdi, [rbx + InterpState.join_cond]
     lea rsi, [rbx + InterpState.join_lock]
     call pthread_cond_wait wrt ..plt
+    ; glibc's condvar resets gs to the thread descriptor; reinstall ours
+    mov rdi, [rbp - XT_TS]
+    call tstate_install
     jmp .wait
 .have_job:
     lea rdi, [rbx + InterpState.join_lock]
@@ -241,6 +257,30 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     lea rdi, [rbx + InterpState.join_lock]
     call pthread_mutex_unlock wrt ..plt
 .exit:
+    cmp qword [rbp - XT_TS], 0
+    je .exit_bare
+    ; Unlink this thread's gen0 list: objects it created were decref'd by
+    ; frame_free, but any node still linked here would be visited by the
+    ; main thread's collector after its ThreadState is gone.  (gs is the
+    ; glibc descriptor by now -- pthread_* calls reset it -- so use the
+    ; saved ThreadState pointer.)
+    mov rbx, [rbp - XT_TS]
+    lea rbx, [rbx + ThreadState.ts_gen0]
+    mov rdx, [rbx + PyGC_Head.gc_next]
+    and rdx, ~7
+.drain:
+    cmp rdx, rbx
+    je .drained
+    mov rcx, [rdx + PyGC_Head.gc_next]
+    and rcx, ~7
+    mov qword [rdx + PyGC_Head.gc_next], 0
+    mov rdx, rcx
+    jmp .drain
+.drained:
+    lea rcx, [rbx + 7]
+    mov [rbx + PyGC_Head.gc_next], rcx
+    mov [rbx + PyGC_Head.gc_prev], rbx
+.exit_bare:
     xor eax, eax
     pop r14
     pop r13
@@ -474,23 +514,16 @@ DEF_FUNC_BARE_LOCAL xx_is_shareable_w
     jmp xx_is_shareable
 END_FUNC xx_is_shareable_w
 
+END_FUNC xx_is_shareable_w
+
 DEF_FUNC xx_is_shareable
     ; shareable: None, bool, int, float, str, bytes, tuple of shareable
     extern none_singleton
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .yes
-    lea rax, [rel bool_true]
-    cmp rdi, rax
-    je .yes
-    lea rax, [rel bool_false]
-    cmp rdi, rax
-    je .yes
     V_IS_INT rdi, rax
     jae .yes
-    V_IS_FLOAT rdi, rax
-    jb .yes
-    ; pointer types: check str/bytes/tuple
     V_TEST_PTR rdi, rax
     ja .no
     mov rax, [rdi + PyObject.ob_type]
@@ -598,23 +631,32 @@ DEF_FUNC_LOCAL xx_is_running
     mov rdi, [rdi]
     call obj_as_index ; err: checked by js below
     test rax, rax
-    js .fail
+    js .oai_err
     mov rdi, rax
     call xx_find
     test rax, rax
     jz .notfound
-    ; any interpreter found in the registry is alive and running
+    ; main is always running; a subinterpreter only while a job pends
+    cmp qword [rax + InterpState.id], 0
+    je .yes
+    cmp qword [rax + InterpState.job], 0
+    jne .yes
 .yes:
-    lea rax, [rel bool_true]
-    INCREF rax
-    leave
-    ret
+.oai_err:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .fail
+    cmp rax, 0
+    jl .negative
+.negative:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel xx_e_id]
+    call set_exception
 .fail:
     xor eax, eax
     leave
     ret
 .notfound:
-    lea rdi, [rel exc_ValueError_type]
+    lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
     xor eax, eax
@@ -627,22 +669,23 @@ DEF_FUNC_LOCAL xx_is_isolated
     mov rdi, [rdi]
     call obj_as_index ; err: checked by js below
     test rax, rax
-    js .fail
+    js .oai_err
     mov rdi, rax
     call xx_find
     test rax, rax
     jz .notfound
     test qword [rax + InterpState.flags], 1
     jz .no
-    lea rax, [rel bool_true]
-    INCREF rax
-    leave
-    ret
 .no:
-    lea rax, [rel bool_false]
-    INCREF rax
-    leave
-    ret
+.oai_err:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .fail
+    cmp rax, 0
+    jl .negative
+.negative:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel xx_e_id]
+    call set_exception
 .fail:
     xor eax, eax
     leave
@@ -918,6 +961,9 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     IS_TYPE rax, float_type
     je .float
 .int:
+    V_IS_FLOAT rsi, rax
+    jb .float
+    mov rdi, rsi
     call obj_as_index ; err: not an int -> NotImplemented
     test rax, rax
     js .notimpl
@@ -928,20 +974,22 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     cmp rax, rbx
     jmp .cmp_done
 .float:
+    mov [rbp - 24], edx
     mov rdi, rsi
     call math_to_double ; err: checked by test eax below
     test eax, eax
     jz .notimpl
-    cvtsi2sd xmm0, rbx
-    movsd xmm1, [rel xx_f64_one]
-    ucomisd xmm1, xmm0
+    movsd xmm1, xmm0            ; other as double
+    cvtsi2sd xmm0, rbx          ; id as double
+    ucomisd xmm0, xmm1          ; id vs other
     jp .notimpl
     setb r12b
     seta r13b
     movzx r12d, r12b
     movzx r13d, r13b
     sub r12d, r13d
-    ; r12d: 1 if other < id, -1 if other > id, 0 if equal
+    ; r12d: 1 if id < other, -1 if id > other, 0 if equal
+    mov edx, [rbp - 24]
     cmp edx, PY_EQ
     je .f_eq
     cmp edx, PY_NE
@@ -1048,6 +1096,7 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     leave
     ret
 .notimpl:
+    mov qword [gs:ThreadState.current_exception], 0
     xor eax, eax
     pop r13
     pop r12
@@ -1062,6 +1111,9 @@ XXN_FORCE equ 8
 DEF_FUNC_LOCAL interpid_new, 32
     push rbx
     push r12
+    mov qword [rbp - XXN_FORCE], 0
+    mov rdi, rsi
+    mov rsi, rdx
     lea rdx, [rel xxid_spec]
     lea rcx, [rbp - XXN_OUT]
     call clinic_bind
@@ -1069,7 +1121,7 @@ DEF_FUNC_LOCAL interpid_new, 32
     mov rdi, [rbp - XXN_OUT]
     call obj_as_index ; err: checked by js below
     test rax, rax
-    js .fail
+    js .oai_err
     mov r12, rax
     mov rdi, [rbp - XXN_FORCE]
     test rdi, rdi
@@ -1090,6 +1142,15 @@ DEF_FUNC_LOCAL interpid_new, 32
     pop rbx
     leave
     ret
+.oai_err:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .fail
+    cmp rax, 0
+    jl .negative
+.negative:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel xx_e_id]
+    call set_exception
 .fail:
     xor eax, eax
     pop r12
