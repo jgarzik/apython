@@ -30,6 +30,7 @@
 ; signal handlers always run on the main thread.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "methodinit.inc"
 %include "threadstate.inc"
@@ -1132,6 +1133,40 @@ DEF_FUNC_LOCAL tc_set_interval
     leave
     ret
 END_FUNC tc_set_interval
+
+;; ============================================================================
+;; tc_is_main_interp(args, nargs) -> rax = owned bool
+;; Return True iff the current interpreter is the main interpreter (id == 0).
+;; ============================================================================
+DEF_FUNC_LOCAL tc_is_main_interp
+    INTERP_GET rax, id
+    test rax, rax
+    jz .main
+    RET_FALSE
+    leave
+    ret
+.main:
+    RET_TRUE
+    leave
+    ret
+END_FUNC tc_is_main_interp
+
+;; ============================================================================
+;; tc_daemon_allowed(args, nargs) -> rax = owned bool
+;; Return False in isolated subinterpreters, True otherwise.
+;; ============================================================================
+DEF_FUNC_LOCAL tc_daemon_allowed
+    INTERP_GET rax, flags
+    test rax, ISF_ISOLATED
+    jnz .denied
+    RET_TRUE
+    leave
+    ret
+.denied:
+    RET_FALSE
+    leave
+    ret
+END_FUNC tc_daemon_allowed
 
 ;; ============================================================================
 ;; OwnedLock: non-reentrant owner-tracked context-manager lock for _io.
@@ -2813,6 +2848,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_internal_lock_new, tc_n_internal_lock_new
     MODULE_ADD_FUNC tc_get_interval,   tc_n_get_interval
     MODULE_ADD_FUNC tc_set_interval,   tc_n_set_interval
+    MODULE_ADD_FUNC tc_is_main_interp, tc_n_is_main_interp
+    MODULE_ADD_FUNC tc_daemon_allowed, tc_n_daemon_allowed
 
     ; _thread.allocate_lock and its older name, and LockType
 %macro ADD_ALLOCATE 1
@@ -3071,6 +3108,8 @@ tc_n_owned_lock_new:    db "owned_lock_new", 0
 tc_n_internal_lock_new: db "internal_lock_new", 0
 tc_n_get_interval:      db "get_interval", 0
 tc_n_set_interval:      db "set_interval", 0
+tc_n_is_main_interp:    db "is_main_interpreter", 0
+tc_n_daemon_allowed:    db "daemon_threads_allowed", 0
 tc_n_sentinels:         db "sentinels", 0
 ol_tp_name:             db "_threadcore.OwnedLock", 0
 il_tp_name:             db "_threadcore.InternalLock", 0

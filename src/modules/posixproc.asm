@@ -5,6 +5,7 @@
 ; subprocess's fork_exec() posixsubprocess.asm's.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "posix.inc"
 %include "attach.inc"
@@ -128,6 +129,9 @@ PFK_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC posix_fork, PFK_FRAME
     cmp qword [rel interp_finalizing], 0
     jne .finalizing
+    INTERP_GET rax, flags
+    test rax, ISF_ISOLATED
+    jnz .isolated
     CSTRING rdi, "os.fork"
     call audit_emit_cstr0
     ERR_M1 .fail
@@ -143,6 +147,9 @@ DEF_FUNC posix_fork, PFK_FRAME
     V_PACK_I64 rax, rdx
     leave
     ret
+.isolated:
+    SET_EXC exc_RuntimeError_type, "fork not supported for isolated subinterpreters"
+    jmp .fail
 .finalizing:
     SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
 .fail:

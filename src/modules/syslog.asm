@@ -9,6 +9,7 @@
 ;   - LOG_* priority, option, and facility constants
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
@@ -35,7 +36,6 @@ extern set_exception
 extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
-extern sys_module_obj
 
 ; --- libc <syslog.h> ---
 extern closelog
@@ -102,7 +102,7 @@ SGA_FRAME equ 16                        ; + 2 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL syslog_get_argv, SGA_FRAME
     push rbx
     push r12
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .none
     mov rbx, [rax + PyModuleObject.mod_dict]

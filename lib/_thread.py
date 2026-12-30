@@ -119,15 +119,13 @@ def _display(exc_type, exc, tb, file):
 
 
 def daemon_threads_allowed():
-    """Whether a thread may be made a daemon.  CPython says no in a
-    subinterpreter that owns its GIL; here there is one interpreter, so the
-    answer is yes.  threading reads this at import time."""
-    return True
+    """Whether a thread may be made a daemon in the current interpreter."""
+    return _core.daemon_threads_allowed()
 
 
 def _is_main_interpreter():
-    """There is only one."""
-    return True
+    """Return True if the current interpreter is the main interpreter."""
+    return _core.is_main_interpreter()
 
 
 def _set_sentinel():

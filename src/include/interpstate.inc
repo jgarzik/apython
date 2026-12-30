@@ -17,12 +17,15 @@
 %include "threadstate.inc"
 
 struc InterpState
-    .id:            resq 1  ; unique, never reused; main is 1
-    .lock:          resb 48  ; leaf lock: interpreter lifecycle only
+    .id:            resq 1  ; unique, never reused; main is 0
+    .lock:          resb 48 ; leaf lock: interpreter lifecycle only
     .flags:         resq 1  ; ISF_* below
     .sys_modules:   resq 1  ; dict: this interpreter's sys.modules
+    .sys_module:    resq 1  ; PyModuleObject*: this interpreter's sys module
     .builtins:      resq 1  ; builtins module object
-    .builtin_cache: resq 1  ; builtin module dicts, per interpreter
+    .builtin_cache: resq 1  ; per-interpreter core builtin cache (sys, builtins)
+    .main_mod:      resq 1  ; __main__ module object
+    .globals:       resq 1  ; borrowed __main__.__dict__ (persistent across jobs)
     .import_time_level: resq 1
     .import_time_accum: resq 1
     .intern_lock:   resb 48
@@ -41,13 +44,19 @@ struc InterpState
     .handles:       resq 1  ; per-interpreter module handle tables
     .config:        resq 1  ; PyConfig-shaped dict
     .thread:        resq 1  ; pthread_t of the interpreter's thread
-    .join_lock:     resb 48  ; lifecycle lock for run/destroy handshake
+    .tstate_init:   resq 1  ; pre-allocated ThreadState* for worker startup
+    .join_lock:     resb 48 ; lifecycle lock for run/destroy handshake
     .join_cond:     resb 64 ; pthread_cond_t for run/destroy handshake
-    .job:           resq 1  ; pending run job (code Value), or 0
+    .job:           resq 1  ; pending run job (code str), or 0
     .job_done:      resd 1  ; 1 when the job finished
+    .running:       resd 1  ; 1 while a run_string job is active
     .job_exc:       resq 1  ; exception Value from the job, or 0
-    .job_shared:    resq 1  ; shared dict for the pending job, or 0
+    .job_shared:    resq 1  ; shared XID list for the pending job, or 0
+    .ready:         resd 1  ; 1 once worker startup finished, -1 on error
     .shutdown:      resd 1  ; 1: interpreter thread exits after current job
+    .thread_running: resd 1 ; 1 while worker pthread exists and is unjoined
+    .pad_tail:      resd 1
+    .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 
 ISF_ISOLATED       equ 1

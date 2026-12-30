@@ -1552,6 +1552,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
     mov rsi, r15                ; dict
     call module_new
     mov [rel sys_module_obj], rax
+    INTERP_SET sys_module, rax, rcx
 
     ; Register sys in sys.modules
     lea rdi, [rel sm_sys]
@@ -2073,7 +2074,7 @@ SGPL_VAL   equ 16
 SGPL_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
 global sys_get_path_list
 DEF_FUNC sys_get_path_list, SGPL_FRAME
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .sgpl_none
     mov rax, [rax + PyModuleObject.mod_dict]
@@ -2082,7 +2083,7 @@ DEF_FUNC sys_get_path_list, SGPL_FRAME
     lea rdi, [rel sm_path]
     call str_from_cstr_heap
     mov [rbp - SGPL_KEY], rax
-    mov rdx, [rel sys_module_obj]
+    INTERP_GET rdx, sys_module
     mov rdi, [rdx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get_str           ; rax = owned Value or 0

@@ -58,7 +58,6 @@ extern exc_DeprecationWarning_type
 extern exc_PendingDeprecationWarning_type
 extern exc_ImportWarning_type
 extern exc_ResourceWarning_type
-extern sys_module_obj
 extern code_addr2line
 extern pc_is_dynload_path
 
@@ -466,7 +465,7 @@ DEF_FUNC_LOCAL wm_find_caller, WFC_FRAME
     jmp .resolve_mod_reg
 
 .no_frame:
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     mov rax, [rax + PyModuleObject.mod_dict]
     mov [rbp - WFC_GLB], rax
     lea rdi, [rel wm_s_sys]

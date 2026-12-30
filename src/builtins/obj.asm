@@ -1954,7 +1954,6 @@ section .text
 ;; 1 arg:  write str(prompt) to sys.stdout, flush, and read a line from sys.stdin
 ;; Fails: 0
 ;; ============================================================================
-extern sys_module_obj
 extern str_new_heap
 extern fileobj_flush_std
 extern exc_EOFError_type
@@ -1993,7 +1992,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
 
     ; Look up current sys.stdout and sys.stdin so redirected streams (e.g.
     ; io.StringIO in unittest / code.InteractiveConsole) work like CPython.
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .inp_lost_stdin
 
@@ -2001,7 +2000,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     call str_from_cstr_heap
     push rax
     sub rsp, 8
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_STDOUT], rax
@@ -2013,7 +2012,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     call str_from_cstr_heap
     push rax
     sub rsp, 8
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_STDIN], rax
@@ -3263,7 +3262,7 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     mov [rbp - BBP_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     test rdi, rdi
     jz .bbp_lost
     CSTRING rdi, "breakpointhook"
@@ -3272,7 +3271,7 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     jz .bbp_lost
     mov [rbp - BBP_NAME], rax
     mov rsi, rax
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     call obj_getattr_opt        ; err: tested below
     mov [rbp - BBP_HOOK], rax
     mov rdi, [rbp - BBP_NAME]
