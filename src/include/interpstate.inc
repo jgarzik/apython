@@ -77,6 +77,9 @@ struc InterpState
     .et_comment_fac: resq 1 ; per-interpreter _elementtree Comment factory
     .et_pi_fac:     resq 1  ; per-interpreter _elementtree PI factory
     .wm_last_filters: resq 1 ; per-interpreter cached warnings.filters
+    .array_mod:     resq 1  ; borrowed per-interpreter cloned `array` module
+    .array_abc_reg: resd 1  ; 1 once array.array registered with MutableSequence
+    .array_pad:     resd 1
     .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 

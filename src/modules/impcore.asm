@@ -202,10 +202,21 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     mov rsi, [rbp - ICBN_NAME]
     mov rdx, r13
     call dict_set_str
+    extern array_module_obj
+    mov rax, [rbp - ICBN_TMPL]
+    cmp rax, [rel array_module_obj]
+    jne .icbn_clone_done
+    INTERP_SET array_mod, r13, rcx
 .icbn_clone_done:
     call imp_release_lock
     mov rdi, [rbp - ICBN_TMPL]
     call obj_decref
+    INTERP_GET rax, array_mod
+    cmp rax, r13
+    jne .icbn_clone_ret
+    extern array_register_abc
+    call array_register_abc
+.icbn_clone_ret:
     mov rax, r13
     jmp .icbn_done
 

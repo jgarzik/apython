@@ -906,8 +906,10 @@ DEF_FUNC import_module_level, IML_FRAME
 
 .iml_cached_ready:
     mov rax, [rbp - IML_MOD]
-    extern array_module_obj
-    cmp rax, [rel array_module_obj]
+    INTERP_GET rcx, array_mod
+    test rcx, rcx
+    jz .iml_have_mod
+    cmp rax, rcx
     jne .iml_have_mod
     extern array_register_abc
     call array_register_abc
@@ -1463,7 +1465,10 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; Register array.array with collections.abc.MutableSequence on first
     ; `import array` (after sys.path is configured, matching CPython's
     ; array_modexec).
-    cmp rax, [rel array_module_obj]
+    INTERP_GET rcx, array_mod
+    test rcx, rcx
+    jz .cached_not_array
+    cmp rax, rcx
     jne .cached_not_array
     mov [rbp - IF_TMP], rax
     call array_register_abc

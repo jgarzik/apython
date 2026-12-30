@@ -43,7 +43,6 @@ global array_module_obj
 array_reconstructor_func: resq 1
 array_str___dict__:       resq 1
 array_module_obj:         resq 1
-array_abc_registered:     resb 1
 
 section .rodata
 ; Element byte width for each machine format code 0..21 (CPython enum machine_format_code)
@@ -721,9 +720,10 @@ extern str_from_cstr_heap
 extern obj_call_n
 global array_register_abc
 DEF_FUNC array_register_abc, ARA_FRAME
-    cmp byte [rel array_abc_registered], 0
+    mov rcx, [gs:ThreadState.interp]
+    cmp dword [rcx + InterpState.array_abc_reg], 0
     jne .ara_done
-    mov byte [rel array_abc_registered], 1
+    mov dword [rcx + InterpState.array_abc_reg], 1
     mov qword [rbp - ARA_MOD], 0
     mov qword [rbp - ARA_ABC], 0
     mov qword [rbp - ARA_REG], 0
@@ -786,7 +786,8 @@ DEF_FUNC array_register_abc, ARA_FRAME
     jmp .ara_cleanup
 
 .ara_clear_exc:
-    mov byte [rel array_abc_registered], 0
+    mov rcx, [gs:ThreadState.interp]
+    mov dword [rcx + InterpState.array_abc_reg], 0
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .ara_cleanup
