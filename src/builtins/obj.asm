@@ -81,7 +81,7 @@ DEF_FUNC builtin_id, BID_FRAME
     je .id_ret
     extern audit_emit_cstr1
     CSTRING rdi, "builtins.id"
-    mov rsi, rax
+    mov rsi, [rbp - BID_VAL]    ; INTERP_GET clobbered rax
     call audit_emit_cstr1       ; err: tested below before decref/return
     test rax, rax
     js .id_audit_fail
@@ -2075,7 +2075,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     INTERP_GET rax, audit_count
     test rax, rax
     je .inp_rl_no_audit
-    mov rsi, rax
+    mov rsi, [rsp + 8]          ; pushed result; INTERP_GET clobbered rax
     CSTRING rdi, "builtins.input/result"
     call audit_emit_cstr1       ; err: tested below after cleanup
     test rax, rax

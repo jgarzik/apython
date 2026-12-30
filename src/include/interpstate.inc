@@ -18,30 +18,30 @@
 
 struc InterpState
     .id:            resq 1  ; unique, never reused; main is 1
-    .lock:          resd 1  ; leaf lock: interpreter lifecycle only
+    .lock:          resb 48  ; leaf lock: interpreter lifecycle only
     .flags:         resq 1  ; ISF_* below
     .sys_modules:   resq 1  ; dict: this interpreter's sys.modules
     .builtins:      resq 1  ; builtins module object
     .builtin_cache: resq 1  ; builtin module dicts, per interpreter
     .import_time_level: resq 1
     .import_time_accum: resq 1
-    .intern_lock:   resd 1
+    .intern_lock:   resb 48
     .intern_slots:  resq 1  ; intern table
     .intern_cap:    resq 1
     .intern_used:   resq 1
     .type_cache:    resq 1  ; per-interpreter type versions
-    .dunder_lock:   resd 1
+    .dunder_lock:   resb 48
     .dunder_keys:   resq 1
     .dunder_vals:   resq 1
     .gc_roots:      resq 1  ; GC root list for this interpreter
-    .audit_lock:    resd 1
+    .audit_lock:    resb 48
     .audit_hooks:   resq 1
     .audit_cap:     resq 1
     .audit_count:   resq 1
     .handles:       resq 1  ; per-interpreter module handle tables
     .config:        resq 1  ; PyConfig-shaped dict
     .thread:        resq 1  ; pthread_t of the interpreter's thread
-    .join_lock:     resd 1  ; lifecycle lock for run/destroy handshake
+    .join_lock:     resb 48  ; lifecycle lock for run/destroy handshake
     .join_cond:     resb 64 ; pthread_cond_t for run/destroy handshake
     .job:           resq 1  ; pending run job (code Value), or 0
     .job_done:      resd 1  ; 1 when the job finished
