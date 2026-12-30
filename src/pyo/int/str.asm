@@ -631,8 +631,7 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     cmp rax, 32
     je .digits_ok
     ; Non-power-of-two base — check limit
-    extern sys_int_max_str_digits
-    mov rax, [rel sys_int_max_str_digits]
+    INTERP_GET rax, int_max_str_digits
     test rax, rax
     jz .digits_ok              ; limit=0 means unlimited
     cmp rcx, rax
@@ -692,7 +691,7 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     call ap_free
     lea rdi, [rel exc_ValueError_type]
     CSTRING rsi, "Exceeds the limit (%d digits) for integer string conversion: value has %d digits; use sys.set_int_max_str_digits() to increase the limit"
-    mov rdx, [rel sys_int_max_str_digits]
+    INTERP_GET rdx, int_max_str_digits
     mov rcx, [rbp - IB_OBJ]
     extern exc_format
     call exc_format
@@ -879,7 +878,7 @@ DEF_FUNC_BARE int_repr
     mov esi, 10
     call __gmpz_sizeinbase wrt ..plt
     ; Check int_max_str_digits limit
-    mov rcx, [rel sys_int_max_str_digits]
+    INTERP_GET rcx, int_max_str_digits
     test rcx, rcx
     jz .repr_no_limit              ; limit=0 means unlimited
     inc rcx                        ; the estimate may be one too many
@@ -1014,7 +1013,7 @@ END_FUNC int_repr
 ;;   more digits than sys.set_int_max_str_digits allows, or 0
 ;; ============================================================================
 DEF_FUNC_BARE int_digits_ok
-    mov rcx, [rel sys_int_max_str_digits]
+    INTERP_GET rcx, int_max_str_digits
     mov eax, 1
     test rcx, rcx
     jz .done                        ; no limit
@@ -1039,7 +1038,7 @@ END_FUNC int_digits_ok
 DEF_FUNC int_digits_error
     lea rdi, [rel exc_ValueError_type]
     CSTRING rsi, "Exceeds the limit (%d digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit"
-    mov rdx, [rel sys_int_max_str_digits]
+    INTERP_GET rdx, int_max_str_digits
     call exc_format
     xor eax, eax
     leave

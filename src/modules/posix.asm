@@ -118,9 +118,6 @@ extern posix_abort
 extern posix_kill
 extern posix_setsid
 extern posix_register_at_fork
-extern pm_atfork_before
-extern pm_atfork_parent
-extern pm_atfork_child
 extern sys_fcntl
 extern sys_ioctl
 
@@ -1948,17 +1945,6 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_fchmod, pm_n_fchmod
     MODULE_ADD_FUNC posix_fsync, pm_n_fsync
     MODULE_ADD_FUNC_KW posix_dup2, pm_n_dup2
-    ; The three fork-hook lists.  Built here rather than lazily so that
-    ; register_at_fork and fork can both assume they exist.
-    xor edi, edi
-    call list_new
-    mov [rel pm_atfork_before], rax
-    xor edi, edi
-    call list_new
-    mov [rel pm_atfork_parent], rax
-    xor edi, edi
-    call list_new
-    mov [rel pm_atfork_child], rax
 
     MODULE_ADD_FUNC posix_fork, pm_n_fork
     MODULE_ADD_FUNC_KW posix_register_at_fork, pm_n_reg_at_fork

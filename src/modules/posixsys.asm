@@ -290,9 +290,8 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call openpty
     test eax, eax
     js .fpt_err
-    extern pm_atfork_before, pm_atfork_parent, pm_atfork_child
     extern posix_run_fork_hooks
-    mov rdi, [rel pm_atfork_before]
+    INTERP_GET rdi, atfork_before
     mov esi, 1
     call posix_run_fork_hooks
     extern imp_fork_before, imp_fork_after_parent, imp_fork_after_child
@@ -314,7 +313,7 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov edx, PS_FD_CLOEXEC
     xor eax, eax
     call fcntl
-    mov rdi, [rel pm_atfork_parent]
+    INTERP_GET rdi, atfork_parent
     xor esi, esi
     call posix_run_fork_hooks
     extern posix_warn_fork_threads
@@ -339,7 +338,7 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call signal_after_fork_child
     extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
-    mov rdi, [rel pm_atfork_child]
+    INTERP_GET rdi, atfork_child
     xor esi, esi
     call posix_run_fork_hooks
 .fpt_make:

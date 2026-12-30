@@ -1744,8 +1744,7 @@ END_FUNC sys_clear_type_cache_func
 DEF_FUNC_LOCAL sys_getrecursionlimit_func
     test rsi, rsi
     jnz .sgrl_args
-    mov rax, [rel recursion_limit]
-    extern recursion_limit
+    INTERP_GET rax, recursion_limit
     V_PACK_I64 rax, rdx
     leave
     ret
@@ -1780,7 +1779,7 @@ DEF_FUNC_LOCAL sys_setrecursionlimit_func, SRL_FRAME
     mov rcx, [gs:ThreadState.recursion_depth]
     cmp rax, rcx
     jle .srl_too_low
-    mov [rel recursion_limit], rax
+    INTERP_SET recursion_limit, rax, rdx
     RET_NONE
     leave
     ret
@@ -1918,7 +1917,7 @@ END_FUNC sys_getdefaultencoding_func
 DEF_FUNC_LOCAL sys_get_int_max_str_digits_func
     test rsi, rsi
     jne .get_imsd_error
-    mov rdi, [rel sys_int_max_str_digits]
+    INTERP_GET rdi, int_max_str_digits
     call val_from_i64
     leave
     ret
@@ -1973,7 +1972,7 @@ DEF_FUNC_LOCAL sys_set_int_max_str_digits_func, SIM_FRAME
     jl .set_imsd_value_error
 
 .set_imsd_ok:
-    mov [rel sys_int_max_str_digits], rax
+    INTERP_SET int_max_str_digits, rax, rcx
     RET_NONE
     leave
     ret
@@ -2385,6 +2384,11 @@ DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
     mov rdi, [rbp - SMCS_KEY]
     call obj_decref
 
+    ; Register static builtin types in this subinterpreter's subclass table.
+    mov rdi, [rbx + PyModuleObject.mod_dict]
+    extern subclass_register_builtins
+    call subclass_register_builtins
+
     ; Fresh __main__ module with CPython's initial namespace keys:
     ; __name__, __doc__, __package__, __spec__, __annotations__, __builtins__.
     ; (__loader__ is populated by _importlib_bootstrap.)
@@ -2620,6 +2624,28 @@ DEF_FUNC subinterp_clear_state
     call gc_collect_gen
 
 .drop_audit:
+    ; Release per-interpreter os.register_at_fork hook lists.
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.atfork_before]
+    test rdi, rdi
+    jz .drop_af_p
+    call obj_decref
+.drop_af_p:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.atfork_parent]
+    test rdi, rdi
+    jz .drop_af_c
+    call obj_decref
+.drop_af_c:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.atfork_child]
+    test rdi, rdi
+    jz .drop_subclasses
+    call obj_decref
+.drop_subclasses:
+    extern subclass_clear_interp
+    call subclass_clear_interp
+
     mov r12, [rbx + InterpState.audit_hooks]
     test r12, r12
     jz .drop_intern

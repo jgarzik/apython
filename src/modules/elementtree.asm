@@ -34,7 +34,6 @@ extern exc_SyntaxError_type
 extern exc_TypeError_type
 extern exc_install
 extern exc_new
-extern recursion_limit
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
@@ -390,7 +389,8 @@ ER_FRAME  equ 96                        ; + 0 pushes = 96, 16-aligned
 DEF_FUNC_LOCAL et_element_repr, ER_FRAME
     mov [rbp - ER_SELF], rdi
     mov rax, [gs:ThreadState.c_recursion_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .rec_err
     inc rax
     mov [gs:ThreadState.c_recursion_depth], rax

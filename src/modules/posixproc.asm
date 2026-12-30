@@ -62,16 +62,6 @@ global posix_wait
 global posix_waitpid
 global posix_waitstatus_to_exitcode
 global posix_register_at_fork
-global pm_atfork_before
-global pm_atfork_parent
-global pm_atfork_child
-
-section .bss
-; The PEP 3143 fork hooks, one list each.  They are module state rather than
-; dict entries because posix_fork walks them without a name lookup.
-pm_atfork_before: resq 1
-pm_atfork_parent: resq 1
-pm_atfork_child:  resq 1
 
 section .text
 
@@ -169,7 +159,7 @@ END_FUNC posix_fork
 PFH_PID   equ 8
 PFH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC posix_fork_hooked, PFH_FRAME
-    mov rdi, [rel pm_atfork_before]
+    INTERP_GET rdi, atfork_before
     mov esi, 1
     call posix_run_fork_hooks
     extern imp_fork_before, imp_fork_after_parent, imp_fork_after_child
@@ -180,7 +170,7 @@ DEF_FUNC posix_fork_hooked, PFH_FRAME
     test rax, rax
     jz .child
     call imp_fork_after_parent
-    mov rdi, [rel pm_atfork_parent]
+    INTERP_GET rdi, atfork_parent
     jmp .after
 .child:
     call imp_fork_after_child
@@ -188,7 +178,7 @@ DEF_FUNC posix_fork_hooked, PFH_FRAME
     call signal_after_fork_child
     extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
-    mov rdi, [rel pm_atfork_child]
+    INTERP_GET rdi, atfork_child
 .after:
     xor esi, esi
     call posix_run_fork_hooks
@@ -335,13 +325,35 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jnz .prf_unexpected
-    mov rdi, [rel pm_atfork_child]
+    INTERP_GET rdi, atfork_child
+    test rdi, rdi
+    jnz .prf_append
+    xor edi, edi
+    extern list_new
+    call list_new
+    INTERP_SET atfork_child, rax, rdx
+    mov rdi, rax
+    mov rcx, [rbp - PRF_I]
     jmp .prf_append
 .prf_before:
-    mov rdi, [rel pm_atfork_before]
+    INTERP_GET rdi, atfork_before
+    test rdi, rdi
+    jnz .prf_append
+    xor edi, edi
+    call list_new
+    INTERP_SET atfork_before, rax, rdx
+    mov rdi, rax
+    mov rcx, [rbp - PRF_I]
     jmp .prf_append
 .prf_parent:
-    mov rdi, [rel pm_atfork_parent]
+    INTERP_GET rdi, atfork_parent
+    test rdi, rdi
+    jnz .prf_append
+    xor edi, edi
+    call list_new
+    INTERP_SET atfork_parent, rax, rdx
+    mov rdi, rax
+    mov rcx, [rbp - PRF_I]
 .prf_append:
     mov rsi, [rbx + rcx*8]              ; the callable
     V_TEST_PTR rsi, rax

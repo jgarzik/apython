@@ -1485,7 +1485,6 @@ STC_FRAME equ ((STC_BUF + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 extern ap_free
 extern dunder_call
 extern exc_MemoryError_type
-extern recursion_limit
 
 global slot_tp_call
 DEF_FUNC slot_tp_call, STC_FRAME

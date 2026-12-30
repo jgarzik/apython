@@ -49,7 +49,6 @@ extern obj_decref
 extern obj_getattr_opt
 extern obj_is_true
 extern exc_format
-extern recursion_limit
 extern set_exception
 extern str_byte_to_cp
 extern str_cp_offset
@@ -1205,7 +1204,8 @@ DEF_FUNC_LOCAL js_scan_once, JSO_FRAME
 
 .do_object:
     mov rax, [gs:ThreadState.c_recursion_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .deep_object
     inc qword [gs:ThreadState.c_recursion_depth]
     mov rdi, [rbp - JSO_SCN]
@@ -1220,7 +1220,8 @@ DEF_FUNC_LOCAL js_scan_once, JSO_FRAME
 
 .do_array:
     mov rax, [gs:ThreadState.c_recursion_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .rec_err
     inc qword [gs:ThreadState.c_recursion_depth]
     mov rdi, [rbp - JSO_SCN]

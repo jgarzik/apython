@@ -532,7 +532,6 @@ IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ;; list_richcompare is.  A NULL rather than a raise, so the container reprs
 ;; still get to free their buffers on the way out.
 ;; ============================================================================
-extern recursion_limit
 extern exc_RecursionError_type
 DEF_FUNC instance_repr
     xor esi, esi                ; repr() asked, so report __repr__
@@ -2163,9 +2162,9 @@ DEF_FUNC user_type_dealloc, 16           ; 2 pushes, so rsp is 16-aligned
     ; Out of every base's subclass list first, while tp_bases is still there
     ; to say which they are.  The entries are borrowed, so this is the only
     ; thing that keeps a freed class out of __subclasses__().
-    extern subclass_live
-    cmp qword [rel subclass_live], 0
-    je .utd_no_subclasses
+    INTERP_GET rax, subclass_live
+    test rax, rax
+    jz .utd_no_subclasses
     extern subclass_unregister
     mov rdi, rbx
     call subclass_unregister

@@ -2308,7 +2308,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     call dict_set_str
     mov rdi, [rbp - IES_TMP]
     call obj_decref
@@ -2328,7 +2328,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     ; Execute module body
     mov rdi, r14
     mov rsi, r15
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     mov rcx, r15
     call frame_new
     mov r12, rax
@@ -2741,7 +2741,7 @@ DEF_FUNC import_load_module, IF_FRAME
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     call dict_set_str
     mov rdi, [rbp - IF_TMP]
     call obj_decref
@@ -2750,7 +2750,7 @@ DEF_FUNC import_load_module, IF_FRAME
     ; frame_new(code, globals=mod_dict, builtins, locals=mod_dict)
     mov rdi, r14                ; code
     mov rsi, r15                ; globals = module dict
-    mov rdx, [rel builtins_dict_global]  ; builtins
+    INTERP_GET_BUILTINS_DICT rdx        ; builtins
     mov rcx, r15                ; locals = module dict
     call frame_new
     mov r12, rax                ; r12 = frame

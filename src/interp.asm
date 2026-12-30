@@ -53,6 +53,12 @@ DEF_FUNC interp_new
     mov edx, InterpState_size
     call ap_memset
 
+    ; Initialize per-interpreter defaults.
+    mov qword [r12 + InterpState.recursion_limit], 1000
+    extern sys_int_max_str_digits
+    mov rax, [rel sys_int_max_str_digits]
+    mov [r12 + InterpState.int_max_str_digits], rax
+
     ; id: next from the process counter (main gets 0)
     RT_LOCK_GATED interp_list_lock
     inc qword [rel interp_next_id]

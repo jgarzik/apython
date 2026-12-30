@@ -38,9 +38,6 @@ extern sys_stat
 
 ; sys module globals
 
-; builtins
-extern builtins_dict_global
-
 ; What src/import.asm keeps and this reads
 extern ts_get_path_scratch
 extern im_dunder_name
@@ -1169,7 +1166,7 @@ DEF_FUNC import_make_namespace, IMN_FRAME
     LOAD_NONE rsi
     call .imn_set
     lea rdi, [rel im_dunder_builtins]
-    mov rsi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rsi
     call .imn_set
 
     mov rdi, [rbp - IMN_NAME]

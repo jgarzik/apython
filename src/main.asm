@@ -1673,6 +1673,11 @@ DEF_FUNC_LOCAL main_record_xw
     jnz .int_max_bad
     extern sys_int_max_str_digits
     mov [rel sys_int_max_str_digits], rax
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .int_max_set_flag
+    mov [rcx + InterpState.int_max_str_digits], rax
+.int_max_set_flag:
     mov byte [rel main_int_max_set], 1
     jmp .done
 .int_max_bad:
@@ -2268,6 +2273,11 @@ DEF_FUNC_LOCAL main_env_flags
     test rdx, rdx
     jnz .mef_intmax_bad
     mov [rel sys_int_max_str_digits], rax
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .mef_intmax_flag
+    mov [rcx + InterpState.int_max_str_digits], rax
+.mef_intmax_flag:
     mov byte [rel main_int_max_set], 1
     jmp .mef_out
 .mef_intmax_bad:

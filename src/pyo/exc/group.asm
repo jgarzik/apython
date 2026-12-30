@@ -854,7 +854,6 @@ END_FUNC eg_split
 ;; Fails: 0?
 ;; Bounds C recursion depth before entering eg_split_inner.
 ;; ============================================================================
-extern recursion_limit
 extern exc_RecursionError_type
 DEF_FUNC_LOCAL eg_split_rec
     C_RECURSION_ENTER .egsr_too_deep

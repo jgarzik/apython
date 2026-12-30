@@ -50,7 +50,6 @@ extern frame_free
 extern eval_frame
 extern eval_frame_inline
 extern eval_exception_unwind
-extern builtins_dict_global
 extern type_cache
 extern property_type
 extern instance_setattr
@@ -722,7 +721,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov rdx, [rsi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .lap_store_b
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .lap_store_b:
     mov [r11 + PyFrame.builtins], rdx
     mov edx, [rsi + PyFuncObject.func_ns_flags]
@@ -1258,7 +1257,7 @@ DEF_FUNC_BARE op_store_attr_property
     mov rdx, [rsi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .sap_store_b
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .sap_store_b:
     mov [r11 + PyFrame.builtins], rdx
     mov edx, [rsi + PyFuncObject.func_ns_flags]

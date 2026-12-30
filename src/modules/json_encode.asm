@@ -51,7 +51,6 @@ extern obj_getattr_opt
 extern obj_is_true
 extern exc_isinstance
 extern exc_format
-extern recursion_limit
 extern set_exception
 extern set_type_error_with_typename
 extern str_from_cstr_heap
@@ -1232,7 +1231,8 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
 .do_default:
     ; Recursion guard
     mov rax, [gs:ThreadState.c_recursion_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .rec_err
     inc qword [gs:ThreadState.c_recursion_depth]
 
@@ -1323,7 +1323,8 @@ DEF_FUNC_LOCAL enc_write_seq, EWSQ_FRAME
 .non_empty:
     mov [rbp - EWSQ_LEN], rax
     mov rax, [gs:ThreadState.c_recursion_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .rec_err
     inc qword [gs:ThreadState.c_recursion_depth]
 
@@ -1821,7 +1822,8 @@ DEF_FUNC_LOCAL enc_write_dict, EWD_FRAME
 
 .non_empty:
     mov rax, [gs:ThreadState.c_recursion_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .rec_err
     inc qword [gs:ThreadState.c_recursion_depth]
 

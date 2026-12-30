@@ -7,7 +7,6 @@
 %include "object.inc"
 %include "value.inc"
 
-extern builtins_dict_global
 extern dict_get_str
 extern dict_set
 extern obj_getattr_opt
@@ -283,7 +282,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     call str_from_cstr_heap
     push rax
     push rax                    ; pad
-    mov rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdi
     mov rsi, rax
     mov rdx, [rbp - SDH_VAL]
     call dict_set               ; err: tested once the name is released

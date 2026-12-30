@@ -62,6 +62,15 @@ struc InterpState
     .imp_lock_word: resd 1  ; per-interpreter import lock futex
     .imp_lock_owner: resq 1 ; owner ThreadState* or 0
     .imp_lock_level: resq 1 ; reentrant recursion depth
+    .recursion_limit: resq 1 ; sys.getrecursionlimit() (default 1000)
+    .int_max_str_digits: resq 1 ; sys.get_int_max_str_digits() (default 4300)
+    .atfork_before: resq 1  ; os.register_at_fork before list (or 0)
+    .atfork_parent: resq 1  ; os.register_at_fork after_in_parent list (or 0)
+    .atfork_child:  resq 1  ; os.register_at_fork after_in_child list (or 0)
+    .subclass_lock: resd 1  ; per-interpreter __subclasses__ lock
+    .subclass_pad:  resd 1
+    .subclass_table: resq 1 ; per-interpreter base_addr -> SubList dict
+    .subclass_live: resq 1  ; per-interpreter subclass_table size
     .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 
@@ -72,6 +81,21 @@ ISF_GIL_DISABLED   equ 2
 %macro INTERP_GET 2
     mov %1, [gs:ThreadState.interp]
     mov %1, [%1 + InterpState.%2]
+%endmacro
+
+; Load the current interpreter's builtins.__dict__ into %1 (falls back to
+; builtins_dict_global before InterpState.builtins is installed at startup).
+%macro INTERP_GET_BUILTINS_DICT 1
+    mov %1, [gs:ThreadState.interp]
+    mov %1, [%1 + InterpState.builtins]
+    test %1, %1
+    jz %%fb
+    mov %1, [%1 + PyModuleObject.mod_dict]
+    jmp %%done
+%%fb:
+    extern builtins_dict_global
+    mov %1, [rel builtins_dict_global]
+%%done:
 %endmacro
 
 ; Store %2 into a field of the current interpreter, through scratch %3.
