@@ -39,6 +39,7 @@ TESTS=(
     tests/test_lru_cache_threaded.py
     tests/test_gc_finalizer_shard_race.py
     tests/test_thread_helgrind_regressions.py
+    tests/test_subinterpreters.py
 )
 
 if [ $# -gt 0 ]; then

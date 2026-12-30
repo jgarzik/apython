@@ -24,7 +24,9 @@ class RecordingResult(unittest.TextTestResult):
         # named `test_case` (e.g. test_fnmatch), which getattr would shadow.
         if isinstance(test, unittest.case._SubTest):
             test = test.test_case
-        name = test.id()
+        # Some tests assign `self.id = ...` in setUp() (e.g.
+        # test__xxsubinterpreters.RunStringTests), shadowing TestCase.id().
+        name = type(test).id(test)
         if name == "__main__" or name.startswith("__main__."):
             name = module + name[len("__main__"):]
         events.write(json.dumps([outcome, name, reason]) + "\n")
