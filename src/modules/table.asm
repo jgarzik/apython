@@ -87,6 +87,7 @@ extern uuid_module_create
 extern warnings_module_create
 extern readline_module_create
 extern xxsubinterpreters_module_create
+extern xxinterpchannels_module_create
 
 section .rodata
 
@@ -165,6 +166,7 @@ bm_n_uuid:     db "_uuid", 0
 bm_n_warnings: db "_warnings", 0
 bm_n_readline: db "readline", 0
 bm_n_xxsubinterpreters: db "_xxsubinterpreters", 0
+bm_n_xxinterpchannels: db "_xxinterpchannels", 0
 
 align 8
 global builtin_module_table
@@ -242,6 +244,7 @@ builtin_module_table:
     dq bm_n_pwd,      pwd_module_create
     dq bm_n_readline, readline_module_create
     dq bm_n_xxsubinterpreters, xxsubinterpreters_module_create
+    dq bm_n_xxinterpchannels, xxinterpchannels_module_create
     dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
     dq bm_n_syslog,   syslog_module_create

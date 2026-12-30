@@ -370,7 +370,7 @@ DEF_FUNC_LOCAL xx_destroy, XXD_FRAME
 END_FUNC xx_destroy
 
 ;; _xxsubinterpreters.is_shareable(rdi = obj) -> bool
-DEF_FUNC_LOCAL xx_is_shareable
+DEF_FUNC xx_is_shareable
     ; shareable: None, bool, int, float, str, bytes, tuple of shareable
     extern none_singleton
     cmp rdi, [rel none_singleton]
@@ -412,10 +412,12 @@ DEF_FUNC_LOCAL xx_is_shareable
 .yes:
     lea rax, [rel bool_true]
     INCREF rax
+    leave
     ret
 .no:
     lea rax, [rel bool_false]
     INCREF rax
+    leave
     ret
 END_FUNC xx_is_shareable
 

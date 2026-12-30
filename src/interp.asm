@@ -97,7 +97,7 @@ DEF_FUNC interp_new
 END_FUNC interp_new
 
 ;; interp_current() -> rax = the current thread's InterpState*
-DEF_FUNC_LOCAL interp_current
+DEF_FUNC_BARE interp_current
     mov rax, [gs:ThreadState.interp]
     ret
 END_FUNC interp_current
