@@ -145,6 +145,7 @@ xx_e_running:  db "interpreter already running", 0
 xx_e_main_del: db "cannot destroy the main interpreter", 0
 xx_e_cur_del:  db "cannot destroy the current interpreter", 0
 xx_e_busy_del: db "cannot destroy interpreter while it is running", 0
+xx_e_thr_del:  db "cannot destroy interpreter while it has running threads", 0
 xx_e_spawn:    db "interpreter creation failed", 0
 xx_boot_src:   db "import _importlib_bootstrap", 0
 xx_boot_len    equ $ - xx_boot_src - 1
@@ -377,12 +378,55 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     ; Caller holds join_lock and is DETACHED.
     cmp qword [rbx + InterpState.job], 0
     jne .have_job
-    cmp dword [rbx + InterpState.shutdown], 0
-    jne .exit_locked
+    mov eax, [rbx + InterpState.shutdown]
+    cmp eax, 1
+    je .exit_locked
+    cmp eax, 2
+    je .try_destroy_locked
     lea rdi, [rbx + InterpState.join_cond]
     lea rsi, [rbx + InterpState.join_lock]
     call pthread_cond_wait wrt ..plt
     jmp .wait_locked
+
+.try_destroy_locked:
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_unlock wrt ..plt
+    call rt_attach
+    extern subinterp_run_shutdown_hooks
+    call subinterp_run_shutdown_hooks
+    ; Give any just-joined threads a brief window to finish thread_worker_exit.
+    mov r12d, 200
+.td_wait_threads:
+    cmp qword [rbx + InterpState.thread_count], 0
+    je .td_ok
+    dec r12d
+    jz .td_busy
+    call rt_detach
+    mov eax, SYS_sched_yield
+    syscall
+    call rt_attach
+    jmp .td_wait_threads
+.td_busy:
+    call rt_detach
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_lock wrt ..plt
+    mov dword [rbx + InterpState.shutdown], 0
+    mov dword [rbx + InterpState.job_done], -1
+    lea rdi, [rbx + InterpState.join_cond]
+    call pthread_cond_signal wrt ..plt
+    jmp .wait_locked
+.td_ok:
+    call rt_detach
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_lock wrt ..plt
+    mov dword [rbx + InterpState.job_done], 1
+    lea rdi, [rbx + InterpState.join_cond]
+    call pthread_cond_signal wrt ..plt
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_unlock wrt ..plt
+    call rt_attach
+    xor edi, edi                ; hooks already ran
+    jmp .teardown_arg
 
 .have_job:
     mov r12, [rbx + InterpState.job]
@@ -467,6 +511,8 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     call rt_attach
 
 .teardown:
+    mov edi, 1
+.teardown_arg:
     call subinterp_clear_state
     xor edi, edi
     call thread_worker_exit
@@ -510,6 +556,13 @@ DEF_FUNC_LOCAL xx_create, XXC_FRAME
 .not_isolated:
     mov qword [rbp - XXC_OUT], 0
 .have_isolated:
+    extern interp_finalizing
+    extern rt_finalizing
+    cmp qword [rel interp_finalizing], 0
+    jne .fail_oom
+    cmp qword [rel rt_finalizing], 0
+    jne .fail_oom
+
     call interp_new
     test rax, rax
     jz .fail_oom
@@ -531,6 +584,8 @@ DEF_FUNC_LOCAL xx_create, XXC_FRAME
 
     ; Enable concurrent runtime BEFORE spawning worker pthread.
     call rt_begin_thread_start
+    cmp qword [rel rt_finalizing], 0
+    jne .fail_spawn
 
     lea rdi, [rbp - XXC_NEWSET]
     call sigfillset wrt ..plt
@@ -691,12 +746,16 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     js .oai_err
     mov r12, rax                ; r12 = interpreter id
 
-    ; Validate script is exact str (or str subclass).
+    ; Validate script is str (or str subclass).
     mov rdi, [rbp - XXR_ARGS + 8]
     V_TEST_PTR rdi, rax
     ja .bad_script
-    IS_OBJ_TYPE rdi, str_type
-    jne .bad_script
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .script_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .bad_script
+.script_ok:
 
     ; Validate and XID-encode shared dict BEFORE claiming running=1.
     mov qword [rbp - XXR_SHARED], 0
@@ -842,8 +901,11 @@ DEF_FUNC_LOCAL xx_stop_and_join, 8 ; + 1 push = 16, 16-aligned
     call rt_attach
     mov rdi, rbx
     call interp_unregister
+    cmp qword [rbx + InterpState.thread_count], 0
+    jne .skip_free
     mov rdi, rbx
     call interp_free
+.skip_free:
     pop rbx
     leave
     ret
@@ -867,8 +929,11 @@ DEF_FUNC xx_shutdown_all, 16    ; + 2 pushes = 32, 16-aligned
     mov rbx, [rcx + rax*8]
     mov [rel xx_list_n], rax
     mov edx, [rbx + InterpState.running]
+    mov rsi, [rbx + InterpState.thread_count]
     RT_UNLOCK_GATED xx_list_lock
     test edx, edx
+    jnz .loop
+    test rsi, rsi
     jnz .loop
     mov rdi, rbx
     mov r12, [rbx + InterpState.id]
@@ -928,9 +993,10 @@ END_FUNC xx_snapshot_interp_ids
 ;; Fails: 0
 ;; ============================================================================
 XXD_ID    equ 8
-DEF_FUNC_LOCAL xx_destroy, 16   ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL xx_destroy, 24   ; + 3 pushes = 48, 16-aligned
     push rbx
     push r12
+    push r13
     mov qword [rbp - XXD_ID], 0
     lea rdx, [rel xxd_spec]
     lea rcx, [rbp - XXD_ID]
@@ -942,34 +1008,89 @@ DEF_FUNC_LOCAL xx_destroy, 16   ; + 2 pushes = 32, 16-aligned
     js .oai_err
     test rax, rax
     jz .main_id
-    mov rbx, rax
-    mov r12, rax                ; save interp id for xxch_drop_interpreter
+    mov r12, rax                ; save interp id
     INTERP_GET rax, id
-    cmp rax, rbx
+    cmp rax, r12
     je .cur_id
 
+    ; Claim running=1 so no concurrent run_string/destroy can race while the
+    ; worker runs shutdown hooks and checks for stray threads.
     RT_LOCK_GATED xx_list_lock
-    mov rdi, rbx
+    mov rdi, r12
     call xx_find_locked
     test rax, rax
     jz .not_found_unlock
     mov rbx, rax
     cmp dword [rbx + InterpState.running], 0
     jne .running_unlock
+    mov dword [rbx + InterpState.running], 1
+    RT_UNLOCK_GATED xx_list_lock
+
+    ; Ask worker to run shutdown hooks (threading._shutdown / atexit) and
+    ; confirm no stray threads remain attached to this InterpState.
+    call rt_detach
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_lock wrt ..plt
+    mov dword [rbx + InterpState.job_done], 0
+    mov dword [rbx + InterpState.shutdown], 2
+    lea rdi, [rbx + InterpState.join_cond]
+    call pthread_cond_signal wrt ..plt
+.wait_td:
+    cmp dword [rbx + InterpState.job_done], 0
+    jne .td_answered
+    lea rdi, [rbx + InterpState.join_cond]
+    lea rsi, [rbx + InterpState.join_lock]
+    call pthread_cond_wait wrt ..plt
+    jmp .wait_td
+.td_answered:
+    mov r13d, [rbx + InterpState.job_done]
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_unlock wrt ..plt
+    call rt_attach
+
+    cmp r13d, 1
+    jne .threads_busy
+
+    ; Worker confirmed thread_count==0 and is exiting: remove from xx_list,
+    ; join worker pthread, free InterpState, and drop channel associations.
+    RT_LOCK_GATED xx_list_lock
     mov rdi, rbx
     call xx_remove_locked
     RT_UNLOCK_GATED xx_list_lock
 
+    call rt_detach
+    cmp dword [rbx + InterpState.thread_running], 0
+    je .no_join
+    mov rdi, [rbx + InterpState.thread]
+    xor esi, esi
+    call pthread_join wrt ..plt
+    mov dword [rbx + InterpState.thread_running], 0
+.no_join:
+    call rt_attach
     mov rdi, rbx
-    call xx_stop_and_join
+    call interp_unregister
+    cmp qword [rbx + InterpState.thread_count], 0
+    jne .skip_free
+    mov rdi, rbx
+    call interp_free
+.skip_free:
     mov rdi, r12
     extern xxch_drop_interpreter
     call xxch_drop_interpreter
     RET_NONE
+    pop r13
     pop r12
     pop rbx
     leave
     ret
+.threads_busy:
+    RT_LOCK_GATED xx_list_lock
+    mov dword [rbx + InterpState.running], 0
+    RT_UNLOCK_GATED xx_list_lock
+    lea rdi, [rel exc_RuntimeError_type]
+    lea rsi, [rel xx_e_thr_del]
+    call set_exception
+    jmp .fail
 .oai_err:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
@@ -1000,6 +1121,7 @@ DEF_FUNC_LOCAL xx_destroy, 16   ; + 2 pushes = 32, 16-aligned
     call set_exception
 .fail:
     RET_NULL
+    pop r13
     pop r12
     pop rbx
     leave
@@ -2025,13 +2147,35 @@ DEF_FUNC_LOCAL xx_wrap_run_failed, XXW_FRAME
 
     ; str(type(exc)) -> "<class 'Exception'>"
     mov rdi, [rdi + PyObject.ob_type]
-    call obj_str                ; err: static/exception type repr
+    call obj_str                ; err: checked via test rax, rax below
+    test rax, rax
+    jnz .have_tstr
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .fb_tstr
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.fb_tstr:
+    CSTRING rdi, "<unprintable exception type>"
+    call str_from_cstr_heap
+.have_tstr:
     mov r12, rax
     mov [rbp - XXW_TSTR], rax
 
     ; str(exc)
     mov rdi, [rbp - XXW_EXC]
-    call obj_str                ; err: exception str
+    call obj_str                ; err: checked via test rax, rax below
+    test rax, rax
+    jnz .have_mstr
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .fb_mstr
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.fb_mstr:
+    CSTRING rdi, "<unprintable exception>"
+    call str_from_cstr_heap
+.have_mstr:
     mov r13, rax
     mov [rbp - XXW_MSTR], rax
 
@@ -2635,3 +2779,27 @@ DEF_FUNC xxsubinterpreters_module_create, 32
     leave
     ret
 END_FUNC xxsubinterpreters_module_create
+
+;; ============================================================================
+;; xx_reset_after_fork() -> void
+;; Reset xx_list_lock and drop non-surviving subinterpreters in a forked child.
+;; ============================================================================
+global xx_reset_after_fork
+DEF_FUNC_BARE xx_reset_after_fork
+    mov dword [rel xx_list_lock], 0
+    mov rax, [rel xx_list]
+    test rax, rax
+    jz .done
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .empty
+    cmp qword [rcx + InterpState.id], 0
+    je .empty
+    mov [rax], rcx
+    mov qword [rel xx_list_n], 1
+    ret
+.empty:
+    mov qword [rel xx_list_n], 0
+.done:
+    ret
+END_FUNC xx_reset_after_fork

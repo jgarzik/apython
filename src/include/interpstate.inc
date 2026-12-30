@@ -56,6 +56,7 @@ struc InterpState
     .shutdown:      resd 1  ; 1: interpreter thread exits after current job
     .thread_running: resd 1 ; 1 while worker pthread exists and is unjoined
     .pad_tail:      resd 1
+    .thread_count:  resq 1  ; live _thread.start_new_thread workers in this interp
     .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 

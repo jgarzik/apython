@@ -2393,18 +2393,52 @@ DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
 END_FUNC sys_module_clone_subinterp
 
 ;; ============================================================================
-;; subinterp_clear_state() -> void
+;; subinterp_clear_state(edi = run_hooks) -> void
 ;;
-;; Tear down the current subinterpreter's Python state (shutdown hooks,
-;; modules, builtins, sys, __main__, audit hooks, intern table) while its
-;; worker thread is still ATTACHED.
+;; Tear down the current subinterpreter's Python state (optionally shutdown
+;; hooks, thread-locals, modules, builtins, sys, __main__, audit hooks, intern
+;; table) while its worker thread is still ATTACHED.
 ;; ============================================================================
 DEF_FUNC subinterp_clear_state
     push rbx
     push r12
 
+    test edi, edi
+    jz .skip_hooks
     extern subinterp_run_shutdown_hooks
     call subinterp_run_shutdown_hooks
+.skip_hooks:
+
+    ; Clear this worker's thread-local dict and context vars BEFORE tearing
+    ; down sys/warnings so finalizers (e.g. ResourceWarning on open files)
+    ; run with a live sys module and warning filters.
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.ts_context]
+    inc qword [gs:ThreadState.ts_context_ver]
+    test rdi, rdi
+    jz .no_ctx_clear
+    call obj_decref
+.no_ctx_clear:
+    mov rdi, [gs:ThreadState.ts_import_ns_portions]
+    test rdi, rdi
+    jz .no_ns_clear
+    mov qword [gs:ThreadState.ts_import_ns_portions], 0
+    call obj_decref
+.no_ns_clear:
+    extern tstate_list_lock
+    extern rt_mutex_lock
+    extern rt_mutex_unlock
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov r12, [gs:ThreadState.ts_dict]
+    mov qword [gs:ThreadState.ts_dict], 0
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    test r12, r12
+    jz .no_tdict_clear
+    mov rdi, r12
+    call obj_decref
+.no_tdict_clear:
 
     mov rbx, [gs:ThreadState.interp]
     test rbx, rbx

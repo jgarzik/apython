@@ -2378,3 +2378,13 @@ DEF_FUNC xxinterpchannels_module_create, XXM_FRAME
     leave
     ret
 END_FUNC xxinterpchannels_module_create
+
+;; ============================================================================
+;; xxch_reset_after_fork() -> void
+;; Reset xxch_lock in a forked child.
+;; ============================================================================
+global xxch_reset_after_fork
+DEF_FUNC_BARE xxch_reset_after_fork
+    mov dword [rel xxch_lock], 0
+    ret
+END_FUNC xxch_reset_after_fork

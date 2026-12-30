@@ -466,7 +466,10 @@ DEF_FUNC_LOCAL wm_find_caller, WFC_FRAME
 
 .no_frame:
     INTERP_GET rax, sys_module
+    test rax, rax
+    jz .no_frame_noglb
     mov rax, [rax + PyModuleObject.mod_dict]
+.no_frame_noglb:
     mov [rbp - WFC_GLB], rax
     lea rdi, [rel wm_s_sys]
     call str_from_cstr_heap

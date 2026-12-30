@@ -8,6 +8,7 @@
 ; pointer.  Only a preexec_fn, or an id to change to, makes it a real fork.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 %include "attach.inc"
@@ -848,6 +849,9 @@ DEF_FUNC_LOCAL ps_fork_exec, PFE_FRAME
     mov [PFE(PS_PREEXEC)], rax
     cmp qword [rel interp_finalizing], 0
     jne .finalizing
+    INTERP_GET rax, id
+    test rax, rax
+    jnz .subinterp_preexec
 .no_preexec:
     cmp qword [PFE(PS_CLOSE_FDS)], 0
     je .pass_fds
@@ -935,6 +939,8 @@ DEF_FUNC_LOCAL ps_fork_exec, PFE_FRAME
     V_PACK_I64 rbx, rcx
     jmp .cleanup
 
+.subinterp_preexec:
+    FAIL exc_RuntimeError_type, "preexec_fn not supported within subinterpreters", .fail
 .finalizing:
     FAIL exc_RuntimeError_type, "preexec_fn not supported at interpreter shutdown", .fail
 .low_pipe:

@@ -177,3 +177,25 @@ DEF_FUNC interp_free, 8         ; + 1 push = 16, 16-aligned
     leave
     ret
 END_FUNC interp_free
+
+;; ============================================================================
+;; interp_reset_after_fork() -> void
+;; Reset interp_list_lock and drop non-surviving interpreters in a forked child.
+;; ============================================================================
+global interp_reset_after_fork
+DEF_FUNC_BARE interp_reset_after_fork
+    mov dword [rel interp_list_lock], 0
+    mov rax, [rel interp_list]
+    test rax, rax
+    jz .done
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .empty
+    mov [rax], rcx
+    mov qword [rel interp_list_n], 1
+    ret
+.empty:
+    mov qword [rel interp_list_n], 0
+.done:
+    ret
+END_FUNC interp_reset_after_fork

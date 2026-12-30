@@ -466,6 +466,10 @@ DEF_FUNC thread_worker_exit, TWE_FRAME
     cmp dword [rbp - TWE_DEC], 0
     je .te_skip_tc_dec
     lock dec qword [rel tc_running]
+    mov rax, [r12 + ThreadState.interp]
+    test rax, rax
+    jz .te_skip_tc_dec
+    lock dec qword [rax + InterpState.thread_count]
 .te_skip_tc_dec:
 
     ; Past this line the thread is detached/unlinked and touches no Python state.
@@ -573,6 +577,10 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     rep stosq
     mov rax, [gs:ThreadState.interp]
     mov [rbx + ThreadStart.interp], rax
+    test rax, rax
+    jz .ts_no_icnt
+    lock inc qword [rax + InterpState.thread_count]
+.ts_no_icnt:
 
     ; Enable free-threaded synchronization BEFORE spawning the worker,
     ; serialized against unlatching via rt_thread_starting.
@@ -649,6 +657,10 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
 .ts_create_failed:
     extern rt_cancel_thread_start
     call rt_cancel_thread_start
+    mov rax, [rbx + ThreadStart.interp]
+    test rax, rax
+    jz .ts_failed
+    lock dec qword [rax + InterpState.thread_count]
 .ts_failed:
     ; Nothing started: give back what the thread would have released.
     mov rdi, [rbx + ThreadStart.tstate]
@@ -687,6 +699,11 @@ global thread_running_reset
 DEF_FUNC_BARE thread_running_reset
     HG_DISABLE_CHECKING_SYM tc_running, 8
     mov qword [rel tc_running], 0
+    mov rax, [gs:ThreadState.interp]
+    test rax, rax
+    jz .done
+    mov qword [rax + InterpState.thread_count], 0
+.done:
     ret
 END_FUNC thread_running_reset
 

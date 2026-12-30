@@ -5,6 +5,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
+%include "interpstate.inc"
 %include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
@@ -273,6 +274,9 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     extern interp_finalizing
     cmp qword [rel interp_finalizing], 0
     jne .fpt_finalizing
+    INTERP_GET rax, id
+    test rax, rax
+    jnz .fpt_subinterp
     CSTRING rdi, "os.forkpty"
     call audit_emit_cstr0
     ERR_M1 .fpt_fail
@@ -372,8 +376,11 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call psys_ret_errno
     leave
     ret
-.fpt_finalizing:
+.fpt_subinterp:
     extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "fork not supported for subinterpreters"
+    jmp .fpt_fail
+.fpt_finalizing:
     SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
     jmp .fpt_fail
 .fpt_argerr:
