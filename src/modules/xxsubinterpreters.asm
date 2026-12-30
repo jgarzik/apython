@@ -585,12 +585,12 @@ DEF_FUNC_LOCAL xx_list_all, 24
 .loop:
     cmp rcx, [rel xx_list_n]
     jae .done
+    mov [rbp - XXL_I], rcx
     mov rax, [rel xx_list]
     mov rax, [rax + rcx*8]
     mov rdi, [rax + InterpState.id]
     mov esi, [rax + InterpState.flags]
     call xx_id_make
-    mov [rbp - XXL_I], rcx
     mov rdi, rbx
     mov rsi, rax
     call list_append ; err: Fails only on OOM; ignored
