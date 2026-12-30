@@ -46,6 +46,7 @@ struc InterpState
     .job:           resq 1  ; pending run job (code Value), or 0
     .job_done:      resd 1  ; 1 when the job finished
     .job_exc:       resq 1  ; exception Value from the job, or 0
+    .job_shared:    resq 1  ; shared dict for the pending job, or 0
     .shutdown:      resd 1  ; 1: interpreter thread exits after current job
 endstruc
 

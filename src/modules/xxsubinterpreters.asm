@@ -10,6 +10,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "compiler.inc"
+%include "clinic.inc"
 
 extern ap_malloc
 extern aligned_alloc
@@ -24,6 +25,18 @@ extern obj_decref
 extern obj_incref
 extern str_from_cstr_heap
 extern val_from_i64
+extern clinic_bind
+extern obj_is_true
+extern dict_set
+extern type_stamp_methods
+extern str_concat
+extern exc_RuntimeError_type
+extern exc_from_cstr
+extern exc_install
+extern obj_str
+extern type_from_parts
+extern tuple_new
+extern core_publish_str
 extern set_exception
 extern exc_ValueError_type
 extern exc_TypeError_type
@@ -35,6 +48,19 @@ extern pthread_cond_wait
 extern pthread_cond_signal
 extern gc_enabled
 extern builtin_func_new
+extern gc_alloc
+extern gc_track
+extern gc_untrack
+extern gc_dealloc
+extern ap_strlen
+extern ap_memcpy
+extern ap_free
+extern math_to_double
+extern obj_hash
+extern float_type
+extern instance_setattr
+extern type_type
+extern int_base_str
 extern dict_set_str
 extern str_intern_cstr
 extern obj_as_index
@@ -52,6 +78,7 @@ alignb 8
 xx_list: resq 1
 xx_list_n: resq 1
 xx_list_cap: resq 1
+xx_run_failed_type: resq 1
 
 section .rodata
 xx_e_nargs:    db "_xxsubinterpreters: wrong number of arguments", 0
@@ -145,6 +172,14 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     xor edi, edi
     call dict_new
     mov r14, rax
+    ; apply shared dict entries into the globals
+    mov rdi, [rbx + InterpState.job_shared]
+    test rdi, rdi
+    jz .no_shared
+    mov rsi, r14
+    call xx_apply_shared
+    mov qword [rbx + InterpState.job_shared], 0
+.no_shared:
     mov rdi, r13
     mov rsi, r14
     extern builtins_dict_global
@@ -187,15 +222,35 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     ret
 END_FUNC xx_thread_main
 
-;; _xxsubinterpreters.create(config=None) -> int id
+;; _xxsubinterpreters.create(*, isolated=True) -> InterpreterID
 XXC_FRAME equ 32
+XXC_OUT equ 8
 DEF_FUNC_LOCAL xx_create, XXC_FRAME
     push rbx
     push r12
+    lea rdx, [rel xxc_spec]
+    lea rcx, [rbp - XXC_OUT]
+    call clinic_bind
+    ERR_M1 .fail
+    ; isolated kwarg: default True
+    mov rdi, [rbp - XXC_OUT]
+    test rdi, rdi
+    jz .isolated_default
+    call obj_is_true ; err: checked below
+    test eax, eax
+    jz .not_isolated
+.isolated_default:
+    mov qword [rbp - XXC_OUT], 1
+    jmp .have_isolated
+.not_isolated:
+    mov qword [rbp - XXC_OUT], 0
+.have_isolated:
     call interp_new
     test rax, rax
     jz .fail
     mov rbx, rax
+    mov rax, [rbp - XXC_OUT]
+    mov [rbx + InterpState.flags], rax
     ; share the main interpreter's builtins module (read-mostly)
     mov rax, [gs:ThreadState.interp]
     mov rax, [rax + InterpState.builtins]
@@ -230,7 +285,8 @@ DEF_FUNC_LOCAL xx_create, XXC_FRAME
     test eax, eax
     jnz .fail
     mov rdi, [rbx + InterpState.id]
-    call val_from_i64
+    mov esi, [rbx + InterpState.flags]
+    call xx_id_make
     pop r12
     pop rbx
     leave
@@ -243,17 +299,19 @@ DEF_FUNC_LOCAL xx_create, XXC_FRAME
     ret
 END_FUNC xx_create
 
-;; _xxsubinterpreters.run_string(id, script) -> None or raises
+;; _xxsubinterpreters.run_string(id, script, *, shared=None) -> None or raises
 XXR_FRAME equ 32
-XXR_ARGS equ 8
+XXR_ARGS equ 24
 XXR_JOB equ 16
+XXR_SHARED equ 8
 DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     push rbx
     push r12
-    mov [rbp - XXR_ARGS], rdi
-    cmp rsi, 2
-    jne .nargs
-    mov rdi, [rdi]
+    lea rdx, [rel xxr_spec]
+    lea rcx, [rbp - XXR_ARGS]
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - XXR_ARGS]
     call obj_as_index ; err: checked by js below
     test rax, rax
     js .fail
@@ -262,15 +320,23 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     test rax, rax
     jz .bad_id
     mov rbx, rax
-    ; job = script (args[1]), keep a reference
-    mov rdi, [rbp - XXR_ARGS]
-    mov rdi, [rdi + 8]
+    ; job = script, keep a reference
+    mov rdi, [rbp - XXR_ARGS + 8]
     call obj_incref
     mov [rbp - XXR_JOB], rdi
+    ; shared dict, keep a reference
+    mov rdi, [rbp - XXR_ARGS + 16]
+    test rdi, rdi
+    jz .no_shared
+    call obj_incref
+.no_shared:
+    mov [rbp - XXR_SHARED], rdi
     lea rdi, [rbx + InterpState.join_lock]
     call pthread_mutex_lock wrt ..plt
     mov rax, [rbp - XXR_JOB]
     mov [rbx + InterpState.job], rax
+    mov rax, [rbp - XXR_SHARED]
+    mov [rbx + InterpState.job_shared], rax
     mov dword [rbx + InterpState.job_done], 0
     mov qword [rbx + InterpState.job_exc], 0
     lea rdi, [rbx + InterpState.join_cond]
@@ -293,6 +359,8 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     mov rax, [rbx + InterpState.job_exc]
     test rax, rax
     jz .ok
+    mov rdi, rax
+    call xx_wrap_run_failed
     mov qword [gs:ThreadState.current_exception], rax
     xor eax, eax
     pop r12
@@ -431,6 +499,16 @@ DEF_FUNC_LOCAL xx_list_all, 24
     test rax, rax
     jz .fail
     mov rbx, rax
+    ; main interpreter (id 1) is always listed first
+    mov edi, 1
+    xor esi, esi
+    call xx_id_make
+    mov [rbp - XXL_I], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call list_append ; err: Fails only on OOM; ignored
+    mov rdi, [rbp - XXL_I]
+    call obj_decref
     xor ecx, ecx
 .loop:
     cmp rcx, [rel xx_list_n]
@@ -438,7 +516,8 @@ DEF_FUNC_LOCAL xx_list_all, 24
     mov rax, [rel xx_list]
     mov rax, [rax + rcx*8]
     mov rdi, [rax + InterpState.id]
-    call val_from_i64
+    mov esi, [rax + InterpState.flags]
+    call xx_id_make
     mov [rbp - XXL_I], rcx
     mov rdi, rbx
     mov rsi, rax
@@ -449,19 +528,642 @@ DEF_FUNC_LOCAL xx_list_all, 24
 .done:
     mov rax, rbx
     pop rbx
+    leave
     ret
 .fail:
     xor eax, eax
     pop rbx
+    leave
     ret
 END_FUNC xx_list_all
 
-;; _xxsubinterpreters.get_main() -> int id of main interpreter (1)
+;; _xxsubinterpreters.get_main() -> InterpreterID of main interpreter
 DEF_FUNC_LOCAL xx_get_main
-    mov eax, 1
-    call val_from_i64
-    ret
+    mov edi, 1
+    xor esi, esi
+    leave
+    jmp xx_id_make
 END_FUNC xx_get_main
+
+;; _xxsubinterpreters.get_current() -> InterpreterID of the current interpreter
+DEF_FUNC_LOCAL xx_get_current
+    mov rax, [gs:ThreadState.interp]
+    mov rdi, [rax + InterpState.id]
+    mov esi, [rax + InterpState.flags]
+    leave
+    jmp xx_id_make
+END_FUNC xx_get_current
+
+;; _xxsubinterpreters.is_running(id) -> bool
+DEF_FUNC_LOCAL xx_is_running
+    mov rdi, [rdi]
+    call obj_as_index ; err: checked by js below
+    test rax, rax
+    js .fail
+    mov rdi, rax
+    call xx_find
+    test rax, rax
+    jz .notfound
+    ; any interpreter found in the registry is alive and running
+.yes:
+    lea rax, [rel bool_true]
+    INCREF rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+.notfound:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel xx_e_id]
+    call set_exception
+    xor eax, eax
+    leave
+    ret
+END_FUNC xx_is_running
+
+;; _xxsubinterpreters.is_isolated(id) -> bool
+DEF_FUNC_LOCAL xx_is_isolated
+    mov rdi, [rdi]
+    call obj_as_index ; err: checked by js below
+    test rax, rax
+    js .fail
+    mov rdi, rax
+    call xx_find
+    test rax, rax
+    jz .notfound
+    test qword [rax + InterpState.flags], 1
+    jz .no
+    lea rax, [rel bool_true]
+    INCREF rax
+    leave
+    ret
+.no:
+    lea rax, [rel bool_false]
+    INCREF rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+.notfound:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel xx_e_id]
+    call set_exception
+    xor eax, eax
+    leave
+    ret
+END_FUNC xx_is_isolated
+
+
+;; xx_id_make(rdi = id, rsi = isolated flag) -> rax = InterpreterID Value
+XXI_ID equ 8
+XXI_FLAG equ 16
+DEF_FUNC_LOCAL xx_id_make, 24
+    push rbx
+    mov [rbp - XXI_ID], rdi
+    mov [rbp - XXI_FLAG], rsi
+    mov edi, 40
+    lea rsi, [rel xx_interpid_type]
+    call gc_alloc
+    test rax, rax
+    jz .fail
+    mov rbx, rax
+    mov rax, [rbp - XXI_ID]
+    mov [rbx + 24], rax
+    mov rax, [rbp - XXI_FLAG]
+    mov [rbx + 32], rax
+    mov rdi, rbx
+    call gc_track
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC xx_id_make
+
+;; xx_wrap_run_failed(rdi = exception instance) -> rax = RunFailedError instance
+XXW_EXC equ 8
+XXW_NAMELEN equ 16
+XXW_NLEN equ 24
+DEF_FUNC_LOCAL xx_wrap_run_failed, 24
+    push rbx
+    push r12
+    push r13
+    mov [rbp - XXW_EXC], rdi
+    ; type name (last component of tp_name)
+    mov rax, [rdi + PyObject.ob_type]
+    mov rsi, [rax + PyTypeObject.tp_name]
+    mov rdi, rsi
+    call ap_strlen
+    lea rcx, [rsi + rax]
+    mov r12, rcx
+.loop:
+    cmp r12, rsi
+    jbe .have_name
+    dec r12
+    cmp byte [r12], '.'
+    jne .loop
+    inc r12
+.have_name:
+    mov [rbp - XXW_NAMELEN], r12
+    ; str(exc)
+    mov rdi, [rbp - XXW_EXC]
+    call obj_str ; err: Fails only on OOM; ignored
+    mov r13, rax
+    ; build "Name: msg" C string
+    mov rdi, [rbp - XXW_NAMELEN]
+    call ap_strlen
+    mov [rbp - XXW_NLEN], rax
+    mov rdi, [r13 + PyStrObject.ob_size]
+    add rdi, [rbp - XXW_NLEN]
+    add rdi, 3
+    call ap_malloc
+    mov rbx, rax
+    mov rsi, [rbp - XXW_NAMELEN]
+    mov rdx, [rbp - XXW_NLEN]
+    mov rdi, rax
+    call ap_memcpy
+    mov rcx, [rbp - XXW_NLEN]
+    lea rdi, [rbx + rcx]
+    mov word [rdi], ': '
+    lea rsi, [r13 + PyStrObject.data]
+    mov rdx, [r13 + PyStrObject.ob_size]
+    mov [rbp - XXW_NAMELEN], rdx
+    lea rdi, [rbx + rcx]
+    add rdi, 2
+    call ap_memcpy
+    mov rcx, [rbp - XXW_NLEN]
+    lea rax, [rbx + rcx]
+    add rax, 2
+    add rax, [rbp - XXW_NAMELEN]
+    mov byte [rax], 0
+    mov rdi, [rel xx_run_failed_type]
+    mov rsi, rbx
+    call exc_from_cstr
+    mov r12, rax
+    mov rdi, rbx
+    call ap_free
+    mov rdi, r13
+    call obj_decref
+    mov rax, r12
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xx_wrap_run_failed
+
+;; xx_apply_shared(rdi = shared dict, rsi = globals dict) -> nothing
+XXA_SRC equ 8
+XXA_DST equ 16
+DEF_FUNC_LOCAL xx_apply_shared, 24
+    push rbx
+    push r12
+    push r13
+    mov [rbp - XXA_SRC], rdi
+    mov [rbp - XXA_DST], rsi
+    mov rbx, rdi
+    mov r12, [rbx + PyDictObject.entries]
+    mov r13, [rbx + PyDictObject.dk_nentries]
+    xor ecx, ecx
+.loop:
+    cmp rcx, r13
+    jae .done
+    lea rax, [r12 + rcx*8]
+    lea rax, [rax + rcx*8]
+    lea rax, [rax + rcx*8]
+    cmp qword [rax + DictEntry.key], 0
+    je .next
+    cmp qword [rax + DictEntry.hash], -1
+    je .next
+    mov rdi, [rbp - XXA_DST]
+    mov rsi, [rax + DictEntry.key]
+    mov rdx, [rax + DictEntry.value]
+    call dict_set ; err: a dict we own; ignored
+.next:
+    inc rcx
+    jmp .loop
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xx_apply_shared
+
+;; interpid_dealloc(rdi = InterpreterID) -> nothing
+DEF_FUNC_LOCAL interpid_dealloc, 8
+    push rbx
+    mov rbx, rdi
+    call gc_untrack
+    mov rdi, rbx
+    call gc_dealloc
+    pop rbx
+    leave
+    ret
+END_FUNC interpid_dealloc
+
+;; interpid_digits(rdi = InterpreterID) -> rax = digit C string
+DEF_FUNC_LOCAL interpid_digits, 8
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + 24]
+    call val_from_i64
+    mov rdi, rax
+    mov esi, 10
+    xor edx, edx
+    call int_base_str
+    pop rbx
+    leave
+    ret
+END_FUNC interpid_digits
+
+;; interpid_str(rdi = InterpreterID) -> rax = decimal string
+DEF_FUNC_LOCAL interpid_str, 8
+    push rbx
+    mov rbx, rdi
+    call interpid_digits
+    mov rdi, rax
+    call str_from_cstr_heap
+    pop rbx
+    leave
+    ret
+END_FUNC interpid_str
+
+;; interpid_repr(rdi = InterpreterID) -> rax = "InterpreterID(<id>)"
+XXR_SELF equ 8
+XXR_PREFIX equ 16
+DEF_FUNC_LOCAL interpid_repr, 16
+    push rbx
+    push r12
+    mov [rbp - XXR_SELF], rdi
+    call interpid_digits
+    mov r12, rax
+    CSTRING rdi, "InterpreterID("
+    call str_from_cstr_heap
+    mov [rbp - XXR_PREFIX], rax
+    mov rdi, r12
+    call str_from_cstr_heap
+    mov rdi, [rbp - XXR_PREFIX]
+    mov rsi, rax
+    call str_concat ; err: Fails only on OOM; ignored
+    mov r12, rax
+    mov rdi, [rbp - XXR_PREFIX]
+    call obj_decref
+    CSTRING rdi, ")"
+    call str_from_cstr_heap
+    mov rdi, r12
+    mov rsi, rax
+    call str_concat ; err: Fails only on OOM; ignored
+    mov [rbp - XXR_PREFIX], rax
+    mov rdi, r12
+    call obj_decref
+    mov rax, [rbp - XXR_PREFIX]
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC interpid_repr
+
+;; interpid_hash(rdi = InterpreterID) -> rax = hash
+DEF_FUNC_LOCAL interpid_hash
+    mov rdi, [rdi + 24]
+    call val_from_i64
+    mov rdi, rax
+    call obj_hash ; err: Fails only on OOM; ignored
+    leave
+    ret
+END_FUNC interpid_hash
+
+;; interpid_int(rdi = InterpreterID) -> rax = int Value of id
+DEF_FUNC_BARE_LOCAL interpid_int
+    mov rdi, [rdi + 24]
+    jmp val_from_i64
+END_FUNC interpid_int
+
+;; interpid_dunder_int(rdi = args, rsi = nargs, rdx = builtin) -> rax = int
+DEF_FUNC_BARE_LOCAL interpid_dunder_int ; lint: not-a-method
+    test rsi, rsi
+    jz .bound
+    mov rdi, [rdi]
+    jmp .have
+.bound:
+    mov rdi, [rdx + PyBuiltinObject.func_self]
+.have:
+    jmp interpid_int
+END_FUNC interpid_dunder_int
+
+;; interpid_richcompare(rdi = self, rsi = other, rdx = op) -> rax
+XXC_SELF equ 8
+XXC_OP equ 16
+DEF_FUNC_LOCAL interpid_richcompare, 24
+    push rbx
+    push r12
+    push r13
+    mov [rbp - XXC_SELF], rdi
+    mov [rbp - XXC_OP], rsi
+    mov rbx, [rdi + 24]
+    mov rdi, rsi
+    V_TEST_PTR rdi, rax
+    ja .int
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, xx_interpid_type
+    je .cid
+    IS_TYPE rax, float_type
+    je .float
+.int:
+    call obj_as_index ; err: not an int -> NotImplemented
+    test rax, rax
+    js .notimpl
+    cmp rax, rbx
+    jmp .cmp_done
+.cid:
+    mov rax, [rdi + 24]
+    cmp rax, rbx
+    jmp .cmp_done
+.float:
+    mov rdi, rsi
+    call math_to_double ; err: checked by test eax below
+    test eax, eax
+    jz .notimpl
+    cvtsi2sd xmm0, rbx
+    movsd xmm1, [rel xx_f64_one]
+    ucomisd xmm1, xmm0
+    jp .notimpl
+    setb r12b
+    seta r13b
+    movzx r12d, r12b
+    movzx r13d, r13b
+    sub r12d, r13d
+    ; r12d: 1 if other < id, -1 if other > id, 0 if equal
+    cmp edx, PY_EQ
+    je .f_eq
+    cmp edx, PY_NE
+    je .f_ne
+    cmp edx, PY_LT
+    je .f_lt
+    cmp edx, PY_LE
+    je .f_le
+    cmp edx, PY_GT
+    je .f_gt
+    cmp edx, PY_GE
+    je .f_ge
+    jmp .notimpl
+.f_eq:
+    test r12d, r12d
+    jz .yes
+    jmp .no
+.f_ne:
+    test r12d, r12d
+    jnz .yes
+    jmp .no
+.f_lt:
+    cmp r12d, 1
+    je .yes
+    jmp .no
+.f_le:
+    cmp r12d, 1
+    je .yes
+    test r12d, r12d
+    jz .yes
+    jmp .no
+.f_gt:
+    cmp r12d, -1
+    je .yes
+    jmp .no
+.f_ge:
+    cmp r12d, -1
+    je .yes
+    test r12d, r12d
+    jz .yes
+    jmp .no
+.cmp_done:
+    cmp rax, rbx
+    setl r12b
+    setg r13b
+    movzx r12d, r12b
+    movzx r13d, r13b
+    sub r12d, r13d
+    cmp edx, PY_EQ
+    je .eq
+    cmp edx, PY_NE
+    je .ne
+    cmp edx, PY_LT
+    je .lt
+    cmp edx, PY_LE
+    je .le
+    cmp edx, PY_GT
+    je .gt
+    cmp edx, PY_GE
+    je .ge
+    jmp .notimpl
+.eq:
+    test r12d, r12d
+    jz .yes
+    jmp .no
+.ne:
+    test r12d, r12d
+    jnz .yes
+    jmp .no
+.lt:
+    cmp r12d, -1
+    je .yes
+    jmp .no
+.le:
+    cmp r12d, -1
+    je .yes
+    test r12d, r12d
+    jz .yes
+    jmp .no
+.gt:
+    cmp r12d, 1
+    je .yes
+    jmp .no
+.ge:
+    cmp r12d, 1
+    je .yes
+    test r12d, r12d
+    jz .yes
+    jmp .no
+.yes:
+    lea rax, [rel bool_true]
+    INCREF rax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.no:
+    lea rax, [rel bool_false]
+    INCREF rax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.notimpl:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC interpid_richcompare
+
+;; interpid_new(rdi = type, rsi = args, rdx = nargs) -> rax = InterpreterID
+XXN_OUT equ 16
+XXN_FORCE equ 8
+DEF_FUNC_LOCAL interpid_new, 32
+    push rbx
+    push r12
+    lea rdx, [rel xxid_spec]
+    lea rcx, [rbp - XXN_OUT]
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - XXN_OUT]
+    call obj_as_index ; err: checked by js below
+    test rax, rax
+    js .fail
+    mov r12, rax
+    mov rdi, [rbp - XXN_FORCE]
+    test rdi, rdi
+    jz .check_exist
+    call obj_is_true ; err: checked by test below
+    test eax, eax
+    jnz .have_id
+.check_exist:
+    mov rdi, r12
+    call xx_find
+    test rax, rax
+    jz .notfound
+.have_id:
+    mov rdi, r12
+    xor esi, esi
+    call xx_id_make
+    pop r12
+    pop rbx
+    leave
+    ret
+.fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.notfound:
+    lea rdi, [rel exc_RuntimeError_type]
+    lea rsi, [rel xx_e_id]
+    call set_exception
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC interpid_new
+
+section .data
+align 8
+xx_f64_one: dq 0x3FF0000000000000
+
+align 8
+xx_number_methods:
+    times 16 dq 0
+    dq interpid_int                 ; nb_int
+    dq 0                           ; nb_float
+    times 2 dq 0
+    dq interpid_int                ; nb_index
+    times 12 dq 0
+
+align 8
+global xx_interpid_type
+xx_interpid_type:
+    dq 0x00000000FFFFFFFF
+    dq 0
+    dq type_type
+    dq xx_tp_interpid
+    dq 40
+    dq interpid_dealloc
+    dq interpid_repr
+    dq interpid_str
+    dq interpid_hash
+    dq 0
+    dq 0
+    dq instance_setattr
+    dq interpid_richcompare
+    dq 0
+    dq 0
+    dq 0
+    dq interpid_new
+    dq xx_number_methods
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+
+section .text
+;; xx_exc_make(rdi = name_cstr, rsi = base_type) -> rax = exception type
+XXE_NAME equ 8
+XXE_BASE equ 16
+XXE_VAL equ 24
+DEF_FUNC_LOCAL xx_exc_make, 32
+    push rbx
+    push r12
+    mov [rbp - XXE_NAME], rdi
+    mov [rbp - XXE_BASE], rsi
+    mov edi, 1
+    call tuple_new
+    mov rbx, rax
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rbp - XXE_BASE]
+    call obj_incref
+    mov [rax], rdi
+    call dict_new
+    mov r12, rax
+    lea rdi, [rel xx_n_dunder_module]
+    lea rsi, [rel xx_n_module]
+    mov rdx, r12
+    call core_publish_str
+    mov rdi, [rbp - XXE_NAME]
+    call str_from_cstr_heap
+    mov [rbp - XXE_VAL], rax
+    mov rdi, rax
+    mov rsi, rbx
+    mov rdx, r12
+    call type_from_parts
+    mov rdi, [rbp - XXE_VAL]
+    call obj_decref
+    mov rdi, rbx
+    call obj_decref
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xx_exc_make
+
+section .rodata
+xx_tp_interpid: db "_xxsubinterpreters.InterpreterID", 0
+CLINIC_SPEC xxc_spec, "create", 0, 0, 0, 0, "isolated"
+CLINIC_SPEC xxr_spec, "run_string", 0, 2, 2, 2, "id", "script", "shared"
+CLINIC_SPEC xxid_spec, "InterpreterID", 0, 1, 1, 1, "id", "force"
+align 8
 
 section .rodata
 xx_n_create:      db "create", 0
@@ -470,20 +1172,78 @@ xx_n_run_string:  db "run_string", 0
 xx_n_is_shareable: db "is_shareable", 0
 xx_n_list_all:    db "list_all", 0
 xx_n_get_main:    db "get_main", 0
+xx_n_get_current: db "get_current", 0
+xx_n_is_running:  db "is_running", 0
+xx_n_is_isolated: db "is_isolated", 0
+xx_n_RunFailedError: db "RunFailedError", 0
+xx_n_InterpreterID: db "InterpreterID", 0
+xx_n_dunder_int:  db "__int__", 0
+xx_n_dunder_module: db "__module__", 0
+xx_n_module:      db "_xxsubinterpreters", 0
 
 section .text
 ;; xxsubinterpreters_module_create(rdi = module dict) -> rax = module
 XXM_NAME equ 8
-DEF_FUNC xxsubinterpreters_module_create, 16
+XXM_8 equ 8
+XXM_16 equ 16
+DEF_FUNC xxsubinterpreters_module_create, 32
     push rbx
     push r12
     mov r12, rdi
-    MODULE_ADD_FUNC xx_create, xx_n_create
+    ; RunFailedError exception type
+    lea rdi, [rel xx_n_RunFailedError]
+    lea rsi, [rel exc_RuntimeError_type]
+    call xx_exc_make
+    mov [rel xx_run_failed_type], rax
+    lea rdi, [rel xx_n_RunFailedError]
+    call str_intern_cstr
+    mov [rbp - XXM_8], rax
+    mov rdi, r12
+    mov rsi, [rbp - XXM_8]
+    mov rdx, [rel xx_run_failed_type]
+    call dict_set_str ; err: a fresh dict, cannot fail
+    mov rdi, [rbp - XXM_8]
+    call obj_decref
+    ; InterpreterID type into the module dict
+    lea rdi, [rel xx_interpid_type]
+    xor edi, edi
+    call dict_new
+    mov rbx, rax
+    lea rdi, [rel xx_interpid_type]
+    mov [rdi + PyTypeObject.tp_dict], rbx
+    lea rdi, [rel interpid_dunder_int]
+    lea rsi, [rel xx_n_dunder_int]
+    call builtin_func_new
+    mov [rbp - XXM_8], rax
+    lea rdi, [rel xx_n_dunder_int]
+    call str_intern_cstr
+    mov [rbp - XXM_16], rax
+    mov rdi, rbx
+    mov rsi, [rbp - XXM_16]
+    mov rdx, [rbp - XXM_8]
+    call dict_set_str ; err: a fresh dict, cannot fail
+    mov rdi, [rbp - XXM_16]
+    call obj_decref
+    lea rdi, [rel xx_interpid_type]
+    call type_stamp_methods
+    lea rdi, [rel xx_n_InterpreterID]
+    call str_intern_cstr
+    mov [rbp - XXM_8], rax
+    mov rdi, r12
+    mov rsi, [rbp - XXM_8]
+    lea rdx, [rel xx_interpid_type]
+    call dict_set_str ; err: a fresh dict, cannot fail
+    mov rdi, [rbp - XXM_8]
+    call obj_decref
+    MODULE_ADD_FUNC_KW xx_create, xx_n_create
     MODULE_ADD_FUNC xx_destroy, xx_n_destroy
-    MODULE_ADD_FUNC xx_run_string, xx_n_run_string
+    MODULE_ADD_FUNC_KW xx_run_string, xx_n_run_string
     MODULE_ADD_FUNC xx_is_shareable, xx_n_is_shareable
     MODULE_ADD_FUNC xx_list_all, xx_n_list_all
     MODULE_ADD_FUNC xx_get_main, xx_n_get_main
+    MODULE_ADD_FUNC xx_get_current, xx_n_get_current
+    MODULE_ADD_FUNC xx_is_running, xx_n_is_running
+    MODULE_ADD_FUNC xx_is_isolated, xx_n_is_isolated
     CSTRING rdi, "_xxsubinterpreters"
     call str_from_cstr_heap
     mov [rbp - XXM_NAME], rax
