@@ -49,7 +49,21 @@ extern type_check_is_class
 
 ; SubList lives in object.inc, with every other struct.
 
+; Each SubList.items entry is 16 bytes:
+;   +0  PyTypeObject* cls       (borrowed)
+;   +8  int64_t       interp_id (-1 for static builtin types visible in every
+;                                interpreter, or InterpState.id for heap types)
 SUBLIST_INITIAL equ 4
+SUBLIST_ENT     equ 16
+
+section .bss
+alignb 64
+subclass_lock:   resd 1
+alignb 8
+subclass_table:  resq 1      ; base address (an int Value) -> SubList address
+global subclass_live
+subclass_live:   resq 1      ; the table's size, so obj_dealloc can skip with
+                             ; one compare
 
 section .text
 
@@ -59,53 +73,73 @@ section .text
 ;; ============================================================================
 global subclass_reset_after_fork
 DEF_FUNC_BARE subclass_reset_after_fork
-    mov rax, [gs:ThreadState.interp]
-    test rax, rax
-    jz .done
-    mov dword [rax + InterpState.subclass_lock], 0
-.done:
+    mov dword [rel subclass_lock], 0
     ret
 END_FUNC subclass_reset_after_fork
 
 ;; ============================================================================
 ;; subclass_clear_interp() -> void
-;; Free all SubLists and drop subclass_table for the current subinterpreter.
+;; Strip all entries owned by the current subinterpreter from subclass_table.
 ;; ============================================================================
 SCI_IDX   equ 8
+SCI_ID    equ 16
 SCI_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
 global subclass_clear_interp
 DEF_FUNC subclass_clear_interp, SCI_FRAME
     push rbx
     push r12
-    mov rax, [gs:ThreadState.interp]
+    INTERP_GET rax, id
     test rax, rax
     jz .done
-    xor ebx, ebx
-    xchg rbx, [rax + InterpState.subclass_table]
-    mov qword [rax + InterpState.subclass_live], 0
+    mov [rbp - SCI_ID], rax
+    cmp qword [rel subclass_live], 0
+    je .done
+    RT_LOCK_GATED subclass_lock
+    mov rbx, [rel subclass_table]
     test rbx, rbx
-    jz .done
+    jz .unlock
     mov qword [rbp - SCI_IDX], 0
-.loop:
+.slot:
     mov rcx, [rbp - SCI_IDX]
     cmp rcx, [rbx + PyDictObject.capacity]
-    jge .drop_dict
+    jge .unlock
     mov rax, [rbx + PyDictObject.entries]
     imul rdx, rcx, DICT_ENTRY_SIZE
     lea rax, [rax + rdx]
     inc qword [rbp - SCI_IDX]
-    ENTRY_CLASSIFY rax, .loop, .loop
+    ENTRY_CLASSIFY rax, .slot, .slot
     mov r12, [rax + DictEntry.value]
     sub r12, [rel v_int_bias]
-    mov rdi, [r12 + SubList.items]
-    call ap_free
-    mov rdi, r12
-    call ap_free
-    jmp .loop
-.drop_dict:
-    mov rdi, rbx
-    extern obj_decref
-    call obj_decref
+    mov rcx, [r12 + SubList.count]
+    mov rdx, [r12 + SubList.items]
+    xor r8d, r8d                ; read idx
+    xor r9d, r9d                ; write idx
+    mov r10, [rbp - SCI_ID]
+.filter:
+    cmp r8, rcx
+    jae .filter_done
+    mov r11, r8
+    shl r11, 4
+    cmp [rdx + r11 + 8], r10
+    je .filter_next
+    cmp r9, r8
+    je .filter_keep
+    mov rax, [rdx + r11]
+    mov rdi, r9
+    shl rdi, 4
+    mov [rdx + rdi], rax
+    mov rax, [rdx + r11 + 8]
+    mov [rdx + rdi + 8], rax
+.filter_keep:
+    inc r9
+.filter_next:
+    inc r8
+    jmp .filter
+.filter_done:
+    mov [r12 + SubList.count], r9
+    jmp .slot
+.unlock:
+    RT_UNLOCK_GATED subclass_lock
 .done:
     pop r12
     pop rbx
@@ -117,16 +151,15 @@ END_FUNC subclass_clear_interp
 ;; sub_table_refresh() -> void (keeps subclass_live equal to table size)
 ;; ============================================================================
 DEF_FUNC_LOCAL sub_table_refresh
-    INTERP_GET rax, subclass_table
+    mov rax, [rel subclass_table]
     test rax, rax
     jz .empty
     mov rax, [rax + PyDictObject.ob_size]
-    INTERP_SET subclass_live, rax, rcx
+    mov [rel subclass_live], rax
     leave
     ret
 .empty:
-    xor eax, eax
-    INTERP_SET subclass_live, rax, rcx
+    mov qword [rel subclass_live], 0
     leave
     ret
 END_FUNC sub_table_refresh
@@ -139,7 +172,7 @@ END_FUNC sub_table_refresh
 DEF_FUNC_LOCAL sub_list_for_type, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
-    INTERP_GET rax, subclass_table
+    mov rax, [rel subclass_table]
     test rax, rax
     jz .none
     mov rdi, rax
@@ -186,18 +219,18 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
     mov [rbp - SLA_LIST], rax
     mov qword [rax + SubList.count], 0
     mov qword [rax + SubList.capacity], SUBLIST_INITIAL
-    mov edi, SUBLIST_INITIAL * 8
+    mov edi, SUBLIST_INITIAL * SUBLIST_ENT
     call ap_malloc
     mov rcx, [rbp - SLA_LIST]
     mov [rcx + SubList.items], rax
 
-    INTERP_GET rax, subclass_table
+    mov rax, [rel subclass_table]
     test rax, rax
     jnz .sla_have_table
     call dict_new
-    INTERP_SET subclass_table, rax, rcx
+    mov [rel subclass_table], rax
 .sla_have_table:
-    INTERP_GET rdi, subclass_table
+    mov rdi, [rel subclass_table]
     mov rsi, [rbp - SLA_BASE]
     add rsi, [rel v_int_bias]
     mov rdx, [rbp - SLA_LIST]
@@ -216,7 +249,9 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
 .sla_dedup:
     cmp r9, rcx
     jge .sla_no_dup
-    cmp [rdx + r9*8], r8
+    mov r10, r9
+    shl r10, 4
+    cmp [rdx + r10], r8
     je .sla_done
     inc r9
     jmp .sla_dedup
@@ -227,7 +262,7 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
     ; for, so doubling is the whole policy.
     shl qword [rax + SubList.capacity], 1
     mov rsi, [rax + SubList.capacity]
-    shl rsi, 3
+    shl rsi, 4
     mov rdi, [rax + SubList.items]
     call ap_realloc
     mov rcx, [rbp - SLA_LIST]
@@ -237,7 +272,14 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
     mov rcx, [rax + SubList.count]
     mov rdx, [rax + SubList.items]
     mov r8, [rbp - SLA_SUB]
-    mov [rdx + rcx*8], r8       ; borrowed, by design
+    mov r10, -1                 ; static builtin type: visible in all interpreters
+    test qword [r8 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .sla_put
+    INTERP_GET r10, id
+.sla_put:
+    shl rcx, 4
+    mov [rdx + rcx], r8         ; borrowed, by design
+    mov [rdx + rcx + 8], r10    ; owning interp_id (or -1)
     inc qword [rax + SubList.count]
 .sla_done:
     leave
@@ -288,11 +330,11 @@ DEF_FUNC subclass_register_builtins, SRBU_FRAME
     test rax, rax
     jnz .srbu_reg_self
     ; Static type with tp_base == 0 inherits directly from object.
-    INTERP_LOCK subclass_lock
+    RT_LOCK_GATED subclass_lock
     mov rdi, r12
     mov rsi, rbx
     call sub_list_add
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
     jmp .srbu_loop
 .srbu_reg_self:
     mov rdi, rbx
@@ -317,10 +359,10 @@ DEF_FUNC subclass_register_builtins, SRBU_FRAME
     extern tuple_type
     lea rdi, [rel tuple_type]   ; a structseq, whose tp_base comes later
 .srbu_have_base:
-    INTERP_LOCK subclass_lock
+    RT_LOCK_GATED subclass_lock
     mov rsi, rbx
     call sub_list_add
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
     jmp .srbu_unnamed
 .srbu_unnamed_done:
     pop r12
@@ -504,7 +546,7 @@ DEF_FUNC subclass_register, SR_FRAME
     push rbx
     push r12
     mov [rbp - SR_TYPE], rdi
-    INTERP_LOCK subclass_lock
+    RT_LOCK_GATED subclass_lock
 
     mov rax, [rdi + PyTypeObject.tp_bases]
     test rax, rax
@@ -537,7 +579,7 @@ DEF_FUNC subclass_register, SR_FRAME
     jmp .sr_loop
 
 .sr_done:
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
     pop r12
     pop rbx
     leave
@@ -563,7 +605,7 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
     mov [rbp - SRB_CLS], rdi
     mov [rbp - SRB_OLD], rsi
     mov [rbp - SRB_NEW], rdx
-    INTERP_LOCK subclass_lock
+    RT_LOCK_GATED subclass_lock
 
     ; 1. Remove cls from each old base's SubList.
     mov rax, [rbp - SRB_OLD]
@@ -589,7 +631,9 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
     dec rcx
     js .srb_old_loop
     mov rdx, [r12 + SubList.items]
-    mov r8, [rdx + rcx*8]
+    mov r10, rcx
+    shl r10, 4
+    mov r8, [rdx + r10]
     cmp r8, [rbp - SRB_CLS]
     jne .srb_rem_scan
     mov r9, [r12 + SubList.count]
@@ -597,8 +641,12 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
 .srb_rem_shift:
     cmp rcx, r9
     jge .srb_rem_shrink
-    mov r8, [rdx + rcx*8 + 8]
-    mov [rdx + rcx*8], r8
+    mov r10, rcx
+    shl r10, 4
+    mov r8, [rdx + r10 + 16]
+    mov [rdx + r10], r8
+    mov r8, [rdx + r10 + 24]
+    mov [rdx + r10 + 8], r8
     inc rcx
     jmp .srb_rem_shift
 .srb_rem_shrink:
@@ -630,7 +678,9 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
 .srb_dup_chk:
     dec rcx
     js .srb_do_add
-    mov r8, [rdx + rcx*8]
+    mov r10, rcx
+    shl r10, 4
+    mov r8, [rdx + r10]
     cmp r8, [rbp - SRB_CLS]
     je .srb_new_loop
     jmp .srb_dup_chk
@@ -641,7 +691,7 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
     jmp .srb_new_loop
 
 .srb_done:
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
     pop r12
     pop rbx
     leave
@@ -674,14 +724,12 @@ DEF_FUNC subclass_unregister, SU_FRAME
     push r12
     mov [rbp - SU_TYPE], rdi
 
-    INTERP_GET rax, subclass_live
-    test rax, rax
-    jz .su_ret
-    INTERP_LOCK subclass_lock
-    INTERP_GET rax, subclass_live
-    test rax, rax
-    jz .su_done
-    INTERP_GET rbx, subclass_table
+    cmp qword [rel subclass_live], 0
+    je .su_ret
+    RT_LOCK_GATED subclass_lock
+    cmp qword [rel subclass_live], 0
+    je .su_done
+    mov rbx, [rel subclass_table]
     test rbx, rbx
     jz .su_done
 
@@ -703,7 +751,9 @@ DEF_FUNC subclass_unregister, SU_FRAME
     dec rcx
     js .su_slot
     mov rdx, [r12 + SubList.items]
-    mov r8, [rdx + rcx*8]
+    mov r10, rcx
+    shl r10, 4
+    mov r8, [rdx + r10]
     cmp r8, [rbp - SU_TYPE]
     jne .su_scan
     ; Shift the tail down over it.  The entries are borrowed, so nothing is
@@ -714,8 +764,12 @@ DEF_FUNC subclass_unregister, SU_FRAME
     cmp rcx, r9
     jge .su_shrink
     mov rdx, [r12 + SubList.items]
-    mov r8, [rdx + rcx*8 + 8]
-    mov [rdx + rcx*8], r8
+    mov r10, rcx
+    shl r10, 4
+    mov r8, [rdx + r10 + 16]
+    mov [rdx + r10], r8
+    mov r8, [rdx + r10 + 24]
+    mov [rdx + r10 + 8], r8
     inc rcx
     jmp .su_shift
 .su_shrink:
@@ -732,7 +786,7 @@ DEF_FUNC subclass_unregister, SU_FRAME
     test rax, rax
     jz .su_done
     mov r12, rax
-    INTERP_GET rdi, subclass_table
+    mov rdi, [rel subclass_table]
     mov rsi, [rbp - SU_TYPE]
     add rsi, [rel v_int_bias]
     call dict_del             ; err: an int key in a table of ints, and sub_list_for_type just found it
@@ -743,7 +797,7 @@ DEF_FUNC subclass_unregister, SU_FRAME
     call sub_table_refresh
 
 .su_done:
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
 .su_ret:
     pop r12
     pop rbx
@@ -762,15 +816,17 @@ END_FUNC subclass_unregister
 SLS_LIST  equ 8
 SLS_SUBS  equ 16
 SLS_IDX   equ 24
+SLS_IID   equ 32
 SLS_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 global sub_list_snapshot
 DEF_FUNC sub_list_snapshot, SLS_FRAME
     push rbx
     push r12
-    INTERP_GET rax, subclass_live
-    test rax, rax
-    jz .sls_none
-    INTERP_LOCK subclass_lock
+    cmp qword [rel subclass_live], 0
+    je .sls_none
+    INTERP_GET rax, id
+    mov [rbp - SLS_IID], rax
+    RT_LOCK_GATED subclass_lock
     call sub_list_for_type
     test rax, rax
     jz .sls_unlock_none
@@ -791,7 +847,14 @@ DEF_FUNC sub_list_snapshot, SLS_FRAME
     jge .sls_copy_done
     inc qword [rbp - SLS_IDX]
     mov rdx, [rax + SubList.items]
-    mov r12, [rdx + rcx*8]
+    shl rcx, 4
+    mov r8, [rdx + rcx + 8]     ; owner interp_id (-1 = static/shared)
+    cmp r8, -1
+    je .sls_vis
+    cmp r8, [rbp - SLS_IID]
+    jne .sls_copy
+.sls_vis:
+    mov r12, [rdx + rcx]
     test r12, r12
     jz .sls_copy
     mov rdi, r12
@@ -806,7 +869,7 @@ DEF_FUNC sub_list_snapshot, SLS_FRAME
 .sls_copy_done:
     mov rax, [rbp - SLS_LIST]
     mov [rax + PyListObject.ob_size], rbx
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
     mov rdi, [rbp - SLS_LIST]
     extern gc_track
     call gc_track
@@ -816,7 +879,7 @@ DEF_FUNC sub_list_snapshot, SLS_FRAME
     leave
     ret
 .sls_unlock_none:
-    INTERP_UNLOCK subclass_lock
+    RT_UNLOCK_GATED subclass_lock
 .sls_none:
     xor eax, eax
     pop r12

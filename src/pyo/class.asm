@@ -2162,9 +2162,9 @@ DEF_FUNC user_type_dealloc, 16           ; 2 pushes, so rsp is 16-aligned
     ; Out of every base's subclass list first, while tp_bases is still there
     ; to say which they are.  The entries are borrowed, so this is the only
     ; thing that keeps a freed class out of __subclasses__().
-    INTERP_GET rax, subclass_live
-    test rax, rax
-    jz .utd_no_subclasses
+    extern subclass_live
+    cmp qword [rel subclass_live], 0
+    je .utd_no_subclasses
     extern subclass_unregister
     mov rdi, rbx
     call subclass_unregister

@@ -67,10 +67,6 @@ struc InterpState
     .atfork_before: resq 1  ; os.register_at_fork before list (or 0)
     .atfork_parent: resq 1  ; os.register_at_fork after_in_parent list (or 0)
     .atfork_child:  resq 1  ; os.register_at_fork after_in_child list (or 0)
-    .subclass_lock: resd 1  ; per-interpreter __subclasses__ lock
-    .subclass_pad:  resd 1
-    .subclass_table: resq 1 ; per-interpreter base_addr -> SubList dict
-    .subclass_live: resq 1  ; per-interpreter subclass_table size
     .pk_state:      resq 1  ; per-interpreter _pickle state array (PKS_COUNT*8)
     .codec_encode:  resq 1  ; per-interpreter _codecs._encode_text
     .codec_decode:  resq 1  ; per-interpreter _codecs._decode_text

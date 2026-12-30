@@ -2384,11 +2384,6 @@ DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
     mov rdi, [rbp - SMCS_KEY]
     call obj_decref
 
-    ; Register static builtin types in this subinterpreter's subclass table.
-    mov rdi, [rbx + PyModuleObject.mod_dict]
-    extern subclass_register_builtins
-    call subclass_register_builtins
-
     ; Fresh __main__ module with CPython's initial namespace keys:
     ; __name__, __doc__, __package__, __spec__, __annotations__, __builtins__.
     ; (__loader__ is populated by _importlib_bootstrap.)
