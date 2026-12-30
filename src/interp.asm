@@ -14,6 +14,10 @@ extern ap_memset
 extern pthread_mutex_init
 extern pthread_cond_init
 
+section .data
+alignb 8
+interp_next_id:   dq -1       ; main interpreter gets id 0
+
 section .bss
 alignb 64
 interp_list_lock: resd 1
@@ -21,7 +25,6 @@ alignb 8
 interp_list:      resq 1       ; InterpState*[cap]
 interp_list_n:    resq 1
 interp_list_cap:  resq 1
-interp_next_id:   resq 1
 
 section .text
 

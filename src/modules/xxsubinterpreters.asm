@@ -53,6 +53,7 @@ extern gc_untrack
 extern gc_dealloc
 extern ap_strlen
 extern ap_memcpy
+extern ap_memmove
 extern ap_free
 extern math_to_double
 extern obj_hash
@@ -106,6 +107,34 @@ DEF_FUNC_LOCAL xx_find
     leave
     ret
 END_FUNC xx_find
+
+;; xx_remove(rdi = InterpState*) -> nothing: drop it from xx_list
+DEF_FUNC_LOCAL xx_remove
+    push rbx
+    mov rbx, [rel xx_list]
+    xor ecx, ecx
+.loop:
+    cmp rcx, [rel xx_list_n]
+    jae .done
+    cmp qword [rbx + rcx*8], rdi
+    je .found
+    inc rcx
+    jmp .loop
+.found:
+    mov rax, [rel xx_list_n]
+    lea rdx, [rax - 1]
+    sub rdx, rcx
+    shl rdx, 3
+    lea rsi, [rbx + rcx*8]
+    add rsi, 8
+    lea rdi, [rbx + rcx*8]
+    call ap_memmove
+    dec qword [rel xx_list_n]
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC xx_remove
 
 ;; xx_thread_main(rdi = InterpState*) -> void
 XT_IP equ 8
@@ -415,6 +444,9 @@ DEF_FUNC_LOCAL xx_destroy, XXD_FRAME
     mov rdi, [rbx + InterpState.thread]
     xor esi, esi
     call pthread_join wrt ..plt
+    ; remove from xx_list so list_all() and xx_find() stop seeing it
+    mov rdi, rbx
+    call xx_remove
     LOAD_NONE rax
     INCREF rax
     pop rbx
@@ -437,14 +469,22 @@ DEF_FUNC_LOCAL xx_destroy, XXD_FRAME
 END_FUNC xx_destroy
 
 ;; _xxsubinterpreters.is_shareable(rdi = obj) -> bool
+DEF_FUNC_BARE_LOCAL xx_is_shareable_w
+    mov rdi, [rdi]
+    jmp xx_is_shareable
+END_FUNC xx_is_shareable_w
+
 DEF_FUNC xx_is_shareable
     ; shareable: None, bool, int, float, str, bytes, tuple of shareable
     extern none_singleton
-    cmp rdi, [rel none_singleton]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
     je .yes
-    cmp rdi, [rel bool_true]
+    lea rax, [rel bool_true]
+    cmp rdi, rax
     je .yes
-    cmp rdi, [rel bool_false]
+    lea rax, [rel bool_false]
+    cmp rdi, rax
     je .yes
     V_IS_INT rdi, rax
     jae .yes
@@ -499,7 +539,7 @@ DEF_FUNC_LOCAL xx_list_all, 24
     jz .fail
     mov rbx, rax
     ; main interpreter (id 1) is always listed first
-    mov edi, 1
+    mov edi, 0
     xor esi, esi
     call xx_id_make
     mov [rbp - XXL_I], rax
@@ -538,7 +578,7 @@ END_FUNC xx_list_all
 
 ;; _xxsubinterpreters.get_main() -> InterpreterID of main interpreter
 DEF_FUNC_LOCAL xx_get_main
-    mov edi, 1
+    mov edi, 0
     xor esi, esi
     leave
     jmp xx_id_make
@@ -1237,7 +1277,7 @@ DEF_FUNC xxsubinterpreters_module_create, 32
     MODULE_ADD_FUNC_KW xx_create, xx_n_create
     MODULE_ADD_FUNC xx_destroy, xx_n_destroy
     MODULE_ADD_FUNC_KW xx_run_string, xx_n_run_string
-    MODULE_ADD_FUNC xx_is_shareable, xx_n_is_shareable
+    MODULE_ADD_FUNC xx_is_shareable_w, xx_n_is_shareable
     MODULE_ADD_FUNC xx_list_all, xx_n_list_all
     MODULE_ADD_FUNC xx_get_main, xx_n_get_main
     MODULE_ADD_FUNC xx_get_current, xx_n_get_current

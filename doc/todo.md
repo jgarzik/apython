@@ -2,8 +2,11 @@
 
 ## Known defects
 
-None recorded. Reproduce a defect against CPython 3.12 before adding it here,
-and delete the entry in the commit that fixes it and adds its test.
+- Shutdown GC crash after `xx_destroy`: `ListAllTests.test_after_destroying`
+  passes, then `gc_collect_gen` at `interp_finalize_modules` visits a list
+  holding a dangling Value (168). Reproduce: `test__xxsubinterpreters`
+  `ListAllTests.test_after_destroying` under gdb, last list is
+  `0x7fffb74e3b50` with a live items array.
 
 ## Performance
 
