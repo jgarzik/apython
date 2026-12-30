@@ -134,8 +134,7 @@ DEF_FUNC func_new
     test rax, rax
     jnz .fn_builtins_incref
 .fn_builtins_global:
-    extern builtins_dict_global
-    mov rax, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
     test rax, rax
     jz .fn_builtins_done
 .fn_builtins_incref:
@@ -326,7 +325,7 @@ DEF_FUNC func_call
     mov rdx, [rbx + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .fast_have_builtins
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .fast_have_builtins:
     mov rsi, [rbx + PyFuncObject.func_globals]
     xor ecx, ecx
@@ -354,7 +353,7 @@ DEF_FUNC func_call
     mov rdx, [rbx + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .gen_have_builtins
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .gen_have_builtins:
 
     ; Create new frame: frame_new(code, globals, builtins, locals=NULL)
@@ -1998,7 +1997,7 @@ DEF_FUNC func_getattr
     INCREF_V rax, rcx
     jmp .rb_ret
 .rb_default:
-    mov rax, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
     test rax, rax
     jz .not_found
     INCREF rax

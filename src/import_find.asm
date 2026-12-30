@@ -12,6 +12,7 @@
 
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 
 %include "posix.inc"
@@ -36,10 +37,6 @@ extern sys_stat
 ; Marshal globals (save/restore across nested loads)
 
 ; sys module globals
-extern sys_modules_dict
-
-; builtins
-extern builtins_dict_global
 
 ; What src/import.asm keeps and this reads
 extern ts_get_path_scratch
@@ -1169,7 +1166,7 @@ DEF_FUNC import_make_namespace, IMN_FRAME
     LOAD_NONE rsi
     call .imn_set
     lea rdi, [rel im_dunder_builtins]
-    mov rsi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rsi
     call .imn_set
 
     mov rdi, [rbp - IMN_NAME]
@@ -1179,7 +1176,7 @@ DEF_FUNC import_make_namespace, IMN_FRAME
     jz .imn_fail_dict
     mov [rbp - IMN_MOD], rax
 
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - IMN_NAME]
     mov rdx, rax
     call dict_set

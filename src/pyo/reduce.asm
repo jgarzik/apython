@@ -5,6 +5,7 @@
 ; and 1 are copyreg._reduce_ex's, as in CPython; 2 and up are here.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 
 extern dict_get
@@ -35,7 +36,6 @@ extern memoryview_type
 extern method_descriptor_type
 extern set_exception
 extern str_intern_cstr
-extern sys_modules_dict
 extern tuple_new
 extern tuple_type
 extern type_lookup_cached
@@ -86,7 +86,7 @@ RDC_MOD   equ 16
 RDC_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL rd_copyreg, RDC_FRAME
     mov [rbp - RDC_NAME], rdi
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rel RDN(COPYREG)]
     call dict_get
     ERR_PENDING .fail

@@ -13,6 +13,7 @@
 ; registered nothing.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 
@@ -20,7 +21,6 @@
 extern dict_get
 extern dict_set_str
 extern dict_del_opt
-extern sys_modules_dict
 extern sys_module_obj
 extern module_type
 extern str_type
@@ -56,7 +56,7 @@ DEF_FUNC_LOCAL shutdown_call, SC_FRAME
     call str_from_cstr_heap
     mov [rbp - SC_NAME], rax
     xor eax, eax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     test rdi, rdi
     jz .sc_have_mod
     mov rsi, [rbp - SC_NAME]
@@ -117,11 +117,29 @@ DEF_FUNC_LOCAL shutdown_call, SC_FRAME
 END_FUNC shutdown_call
 
 ;; ============================================================================
+;; subinterp_run_shutdown_hooks() -> nothing
+;;
+;; Run per-interpreter shutdown hooks (threading._shutdown and
+;; atexit._run_exitfuncs) if those modules were loaded in the current
+;; subinterpreter's sys.modules.
+;; ============================================================================
+DEF_FUNC subinterp_run_shutdown_hooks
+    lea rdi, [rel sd_threading]
+    lea rsi, [rel sd_shutdown]
+    call shutdown_call
+    lea rdi, [rel sd_atexit]
+    lea rsi, [rel sd_run_exitfuncs]
+    call shutdown_call
+    leave
+    ret
+END_FUNC subinterp_run_shutdown_hooks
+
+;; ============================================================================
 ;; interp_shutdown() -> nothing
 ;;
-;; Wait for the non-daemon threads, run the atexit callbacks, then close the
-;; GIL to every thread but this one.  Called once, by main, before
-;; finalization begins.
+;; Wait for the non-daemon threads, run the atexit callbacks, shut down any
+;; un-destroyed subinterpreters, then close the GIL to every thread but this
+;; one.  Called once, by main, before finalization begins.
 ;; ============================================================================
 global interp_shutdown
 DEF_FUNC interp_shutdown
@@ -131,6 +149,8 @@ DEF_FUNC interp_shutdown
     lea rdi, [rel sd_impcore]
     lea rsi, [rel sd_atexit_run]
     call shutdown_call
+    extern xx_shutdown_all
+    call xx_shutdown_all
     extern faulthandler_shutdown
     call faulthandler_shutdown
     extern signal_fini
@@ -295,7 +315,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     ; Stage 1: take a weakref to __main__ (so Stage 3 can detect if user code
     ; stashed __main__ on builtins/sys), remove "__main__" from sys.modules,
     ; drop main's globals dict, and collect while imported modules are intact.
-    mov rbx, [rel sys_modules_dict]
+    INTERP_GET rbx, sys_modules
     test rbx, rbx
     jz .ifm_drop_glob
     lea rdi, [rel sd_main]
@@ -345,7 +365,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     ; Stage 2: remove every remaining non-core module from sys.modules
     ; (keeping sys and builtins alive) and collect again so cyclic imported
     ; modules run their __del__ finalizers while print/sys still work.
-    mov rbx, [rel sys_modules_dict]
+    INTERP_GET rbx, sys_modules
     test rbx, rbx
     jz .ifm_done
     xor edi, edi
@@ -392,7 +412,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov rax, [rbp - IFM_LIST]
     mov rax, [rax + PyListObject.ob_item]
     mov rsi, [rax + rcx * 8]
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     call dict_del_opt           ; err: cleared below if key __eq__ raised
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
@@ -481,6 +501,8 @@ sd_threading:       db "threading", 0
 sd_shutdown:        db "_shutdown", 0
 sd_impcore:         db "_impcore", 0
 sd_atexit_run:      db "_atexit_run", 0
+sd_atexit:          db "atexit", 0
+sd_run_exitfuncs:   db "_run_exitfuncs", 0
 sd_main:            db "__main__", 0
 sd_sys:             db "sys", 0
 sd_builtins:        db "builtins", 0

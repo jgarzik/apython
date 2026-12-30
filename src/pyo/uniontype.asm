@@ -305,7 +305,7 @@ DEF_FUNC union_operand_ok
     cmp rdi, rcx
     je .uok_yes
     ; typing.TypeAliasType is unionable via PEP 604/695 (`Alias1 | Alias2`).
-    mov rcx, [rel union_type_alias_cls]
+    INTERP_GET rcx, union_type_alias
     test rcx, rcx
     jz .uok_no
     cmp rax, rcx
@@ -320,9 +320,6 @@ DEF_FUNC union_operand_ok
     ret
 END_FUNC union_operand_ok
 
-section .bss
-global union_type_alias_cls
-union_type_alias_cls: resq 1
 section .text
 
 ;; ============================================================================

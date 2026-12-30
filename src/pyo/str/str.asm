@@ -1138,16 +1138,16 @@ DEF_FUNC codec_via_python, CVP_FRAME
     je .cvp_surrogates
     cmp ecx, 3
     je .cvp_dev_validate
-    mov rbx, [rel codec_decode_impl]
+    INTERP_GET rbx, codec_decode
     jmp .cvp_have_impl
 .cvp_dev_validate:
-    mov rbx, [rel codec_dev_validate_impl]
+    INTERP_GET rbx, codec_devval
     jmp .cvp_have_impl
 .cvp_surrogates:
-    mov rbx, [rel codec_surrogate_impl]
+    INTERP_GET rbx, codec_surr
     jmp .cvp_have_impl
 .cvp_encode:
-    mov rbx, [rel codec_encode_impl]
+    INTERP_GET rbx, codec_encode
 .cvp_have_impl:
     test rbx, rbx
     jnz .cvp_call
@@ -1185,7 +1185,9 @@ DEF_FUNC codec_via_python, CVP_FRAME
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
-    mov [rel codec_encode_impl], rbx
+    mov rcx, [gs:ThreadState.interp]
+    xchg rbx, [rcx + InterpState.codec_encode]
+    XDECREF_V rbx, rdx
 
     CSTRING rdi, "_decode_text"
     call str_from_cstr_heap
@@ -1199,7 +1201,9 @@ DEF_FUNC codec_via_python, CVP_FRAME
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
-    mov [rel codec_decode_impl], rbx
+    mov rcx, [gs:ThreadState.interp]
+    xchg rbx, [rcx + InterpState.codec_decode]
+    XDECREF_V rbx, rdx
 
     CSTRING rdi, "_encode_surrogates"
     call str_from_cstr_heap
@@ -1213,7 +1217,9 @@ DEF_FUNC codec_via_python, CVP_FRAME
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
-    mov [rel codec_surrogate_impl], rbx
+    mov rcx, [gs:ThreadState.interp]
+    xchg rbx, [rcx + InterpState.codec_surr]
+    XDECREF_V rbx, rdx
 
     CSTRING rdi, "_dev_validate"
     call str_from_cstr_heap
@@ -1227,7 +1233,9 @@ DEF_FUNC codec_via_python, CVP_FRAME
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
-    mov [rel codec_dev_validate_impl], rbx
+    mov rcx, [gs:ThreadState.interp]
+    xchg rbx, [rcx + InterpState.codec_devval]
+    XDECREF_V rbx, rdx
 
     mov rax, [rbp - CVP_KW]
     mov [gs:ThreadState.kw_names_pending], rax
@@ -1239,16 +1247,16 @@ DEF_FUNC codec_via_python, CVP_FRAME
     je .cvp_pick_surrogates
     cmp eax, 3
     je .cvp_pick_dev_validate
-    mov rbx, [rel codec_decode_impl]
+    INTERP_GET rbx, codec_decode
     jmp .cvp_call
 .cvp_pick_dev_validate:
-    mov rbx, [rel codec_dev_validate_impl]
+    INTERP_GET rbx, codec_devval
     jmp .cvp_call
 .cvp_pick_surrogates:
-    mov rbx, [rel codec_surrogate_impl]
+    INTERP_GET rbx, codec_surr
     jmp .cvp_call
 .cvp_pick_encode:
-    mov rbx, [rel codec_encode_impl]
+    INTERP_GET rbx, codec_encode
 
 .cvp_call:
     ; args = (obj, encoding, errors).  The two defaults are the ones CPython
@@ -3632,8 +3640,5 @@ str_ascii_iter_type:
 
 section .data
 align 8
-codec_encode_impl: dq 0
-codec_decode_impl: dq 0
-codec_surrogate_impl: dq 0
-codec_dev_validate_impl: dq 0
+
 

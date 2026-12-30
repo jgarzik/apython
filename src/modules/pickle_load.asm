@@ -2609,7 +2609,7 @@ DEF_FUNC_LOCAL ul_new_names, UNN_FRAME
     mov rsi, [rsi]
     call pk_pair
     mov [rbp - UNN_KEY], rax
-    mov rdi, [rel PKS(name_2to3)]
+    LOAD_PKS rdi, name_2to3
     mov rsi, rax
     call dict_get               ; err: seen once the key is released
     mov r12, rax
@@ -2651,7 +2651,7 @@ DEF_FUNC_LOCAL ul_new_names, UNN_FRAME
 .by_module:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    mov rdi, [rel PKS(import_2to3)]
+    LOAD_PKS rdi, import_2to3
     mov rsi, [rbp - UNN_MOD]
     mov rsi, [rsi]
     call dict_get
@@ -2953,13 +2953,13 @@ DEF_FUNC_LOCAL ul_extension, ULE_FRAME
     mov [rbp - ULE_CODE], rdi
     call val_from_i64
     mov [rbp - ULE_KEY], rax    ; an immediate: 31 bits
-    mov rdi, [rel PKS(ext_cache)]
+    LOAD_PKS rdi, ext_cache
     mov rsi, rax
     call dict_get
     ERR_PENDING .fail
     test rax, rax
     jnz .push
-    mov rdi, [rel PKS(inverted)]
+    LOAD_PKS rdi, inverted
     mov rsi, [rbp - ULE_KEY]
     call dict_get
     ERR_PENDING .fail
@@ -2989,7 +2989,7 @@ DEF_FUNC_LOCAL ul_extension, ULE_FRAME
     call obj_decref
     test r12, r12
     jz .fail
-    mov rdi, [rel PKS(ext_cache)]
+    LOAD_PKS rdi, ext_cache
     mov rsi, [rbp - ULE_KEY]
     mov rdx, r12
     call dict_set               ; err: an int key
@@ -3948,6 +3948,8 @@ END_FUNC ul_bad_key
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC ul_load
+    call pk_ensure_state
+    ERR_M1 .fail
     xor eax, eax
     mov [rbx + PyUnpickler.nmarks], rax
     mov [rbx + PyUnpickler.mark_set], eax

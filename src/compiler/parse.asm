@@ -953,8 +953,15 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     jmp .len_ok
 .decimal:
     call ap_strlen
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .dec_def_lim
+    mov rcx, [rcx + InterpState.int_max_str_digits]
+    jmp .dec_have_lim
+.dec_def_lim:
     extern sys_int_max_str_digits
     mov rcx, [rel sys_int_max_str_digits]
+.dec_have_lim:
     test rcx, rcx
     jz .len_ok
     cmp rax, rcx
@@ -966,7 +973,14 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     CSTRING rsi, "Exceeds the limit ("
     call comp_msg_cstr
     mov rdi, rax
+    mov rsi, [gs:ThreadState.interp]
+    test rsi, rsi
+    jz .dec_msg_def
+    mov rsi, [rsi + InterpState.int_max_str_digits]
+    jmp .dec_msg_lim
+.dec_msg_def:
     mov rsi, [rel sys_int_max_str_digits]
+.dec_msg_lim:
     extern comp_msg_i64
     call comp_msg_i64
     mov rdi, rax

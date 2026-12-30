@@ -17,6 +17,7 @@
 
 %include "object.inc"
 %include "macros.inc"
+%include "interpstate.inc"
 %include "value.inc"
 
 extern str_data_cmp
@@ -61,7 +62,6 @@ extern str_from_cstr_heap
 extern str_type
 extern structseq_new
 extern structseq_set
-extern sys_module_obj
 extern sys_unraisablehook_func
 extern tuple_type
 extern type_is_subtype
@@ -116,12 +116,13 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     mov rax, [gs:ThreadState.tb_output_sink]
     mov [rbp - TPU_PRIOR], rax
     mov qword [rbp - TPU_SINK], 0
-    cmp qword [rel sys_module_obj], 0
-    je .sink_ready
+    INTERP_GET rax, sys_module
+    test rax, rax
+    jz .sink_ready
     CSTRING rdi, "stderr"
     call str_from_cstr_heap
     mov [rbp - TPU_NAME], rax
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - TPU_SINK], rax
@@ -302,7 +303,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
 .tph_tb_ready:
 
     ; sys.unraisablehook, if sys is loaded and something replaced it.
-    mov rbx, [rel sys_module_obj]
+    INTERP_GET rbx, sys_module
     test rbx, rbx
     jz .tph_default
     CSTRING rdi, "unraisablehook"
@@ -321,8 +322,8 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
 
     ; The default is this printer wearing a builtin's clothes; skip building
     ; the structseq only when no audit hooks are installed.
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     jne .tph_call_hook
     mov rax, [rbx + PyObject.ob_type]
     IS_TYPE rax, builtin_func_type
@@ -1115,7 +1116,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
 
     ; Honor sys.tracebacklimit (default 1000; <= 0 suppresses header & frames).
     mov ebx, 1000
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .tp_apply_limit
     mov rax, [rax + PyModuleObject.mod_dict]

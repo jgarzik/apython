@@ -5,6 +5,7 @@
 ; walks over tracked objects.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 
 extern dict_set_str
@@ -444,8 +445,8 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     mov [rbp - GGF_ARGS], rdi
     mov [rbp - GGF_NARGS], rsi
 
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .ggf_no_audit
     mov rdi, rsi
     call tuple_new
@@ -833,7 +834,8 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     mov [rbp - GGR_ARGS], rdi
     mov [rbp - GGR_NARGS], rsi
 
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .ggr_no_audit
     mov rdi, rsi
     call tuple_new

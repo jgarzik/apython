@@ -44,7 +44,6 @@ extern obj_incref
 extern obj_decref
 extern obj_as_index
 extern str_from_cstr_heap
-extern builtins_dict_global
 extern str_byte_to_cp
 extern str_cp_offset
 extern str_iter_type
@@ -72,7 +71,8 @@ DEF_FUNC ir_iter_builtin, IIB_FRAME
     mov rdi, [rax + PyFrame.builtins]
     test rdi, rdi
     jz .iib_default
-    cmp rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
+    cmp rdi, rax
     je .iib_default
     mov [rbp - IIB_DICT], rdi
     CSTRING rdi, "iter"
@@ -90,7 +90,7 @@ DEF_FUNC ir_iter_builtin, IIB_FRAME
     jnz .iib_done               ; owned Value from ns_mapping_get
     jmp .iib_missing
 .iib_default:
-    mov rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdi
     test rdi, rdi
     jz .iib_missing
     mov [rbp - IIB_DICT], rdi
@@ -540,7 +540,7 @@ DEF_FUNC_LOCAL ir_getattr_builtin, IGB_FRAME
     mov rax, [rel ir_getattr_cached]
     test rax, rax
     jnz .igb_done
-    mov rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdi
     test rdi, rdi
     jz .igb_none
     mov [rbp - IGB_DICT], rdi   ; slots, not pushes: see ir_iter_builtin
@@ -1512,7 +1512,8 @@ DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
     mov rdi, [rax + PyFrame.builtins]
     test rdi, rdi
     jz .irb_default
-    cmp rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
+    cmp rdi, rax
     je .irb_default
     mov [rbp - IIB_DICT], rdi
     CSTRING rdi, "reversed"
@@ -1529,7 +1530,7 @@ DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
     jnz .irb_done               ; owned Value from ns_mapping_get
     jmp .irb_missing
 .irb_default:
-    mov rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdi
     test rdi, rdi
     jz .irb_missing
     mov [rbp - IIB_DICT], rdi

@@ -18,6 +18,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
+%include "src/include/interpstate.inc"
 %include "src/include/value.inc"
 %include "src/include/marshal.inc"
 
@@ -1827,7 +1828,6 @@ extern sys_mkdir
 extern sys_unlink
 extern sys_rename
 extern ap_strlen
-extern sys_module_obj
 
 PYCW_MAGIC       equ 0x0a0d0dcb
 PYCW_STAT_SIZE   equ 144
@@ -1857,7 +1857,7 @@ DEF_FUNC pyc_write_cache, PW_FRAME
 
     ; sys.dont_write_bytecode, read here rather than cached: a program may set
     ; it, and -B is only the initial value.
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .pw_out
     mov rdi, [rax + PyModuleObject.mod_dict]

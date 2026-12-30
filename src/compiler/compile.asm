@@ -2342,7 +2342,6 @@ END_FUNC code_from_source
 
 section .text
 
-extern builtins_dict_global
 extern type_is_subtype
 extern dict_type
 extern eval_frame
@@ -2530,10 +2529,10 @@ DEF_FUNC_LOCAL ev_inject_builtins, 16 ; + 2 pushes = 32
 
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     call dict_set
     ERR_M1 .eib_fail
-    mov rax, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
     jmp .present
 .present_drop:
     ; Drop dict_get's extra ref; globals still owns the entry (refcnt >= 1).
@@ -2569,7 +2568,7 @@ DEF_FUNC_LOCAL ev_inject_builtins, 16 ; + 2 pushes = 32
     mov rax, rbx
     jmp .done
 .fallback:
-    mov rax, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
 .done:
     pop r12
     pop rbx

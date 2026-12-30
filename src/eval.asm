@@ -387,7 +387,8 @@ DEF_FUNC eval_frame
     mov rax, [r15 + ThreadState.recursion_depth]
     inc rax
     mov [r15 + ThreadState.recursion_depth], rax
-    cmp rax, [rel recursion_limit]
+    mov rcx, [r15 + ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jg .eval_recursion_error
     ; A high Python recursion limit can outlive the thread's native stack.
     cmp rsp, [r15 + ThreadState.eval_stack_floor]
@@ -530,7 +531,8 @@ DEF_FUNC_BARE eval_frame_inline  ; lint: aligned-entry
     mov rax, [r15 + ThreadState.recursion_depth]
     inc rax
     mov [r15 + ThreadState.recursion_depth], rax
-    cmp rax, [rel recursion_limit]
+    mov rcx, [r15 + ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jg .efi_recursion_error
     cmp rsp, [r15 + ThreadState.eval_stack_floor]
     jb .efi_recursion_error
@@ -646,7 +648,8 @@ DEF_FUNC eval_frame_gen_next
     mov rdx, [r15 + ThreadState.recursion_depth]
     inc rdx
     mov [r15 + ThreadState.recursion_depth], rdx
-    cmp rdx, [rel recursion_limit]
+    mov rcx, [r15 + ThreadState.interp]
+    cmp rdx, [rcx + InterpState.recursion_limit]
     jg .efg_recursion_error
     cmp rsp, [r15 + ThreadState.eval_stack_floor]
     jb .efg_recursion_error
@@ -1862,11 +1865,6 @@ align 64
 ; for installed signal handlers and the native watchdog respectively.
 global eval_hook_mask
 eval_hook_mask:        dq 0
-
-; Default recursion limit (1000).  sys.getrecursionlimit() / setrecursionlimit()
-; read and write this.
-global recursion_limit
-recursion_limit:       dq 1000
 
 ; Global builtins dict pointer (read by inline frame creation).
 global builtins_dict_global

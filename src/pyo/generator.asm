@@ -3,6 +3,7 @@
 ; Phase 11: async/await — coro_type, async_gen_type, gen_throw
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "opcodes.inc"
 
@@ -2309,8 +2310,8 @@ GAA_GEN   equ 8
 GAA_ATTR  equ 16
 GAA_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL gen_audit_attr, GAA_FRAME
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .gaa_ok
     mov [rbp - GAA_GEN], rdi
     mov rax, [rdi + PyObject.ob_type]

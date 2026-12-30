@@ -10,6 +10,7 @@
 ; across a call that can run Python.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "sync.inc"
@@ -81,7 +82,6 @@ extern PyBuffer_IsContiguous
 extern set_exception
 extern set_type
 extern str_type
-extern sys_modules_dict
 extern tuple_new
 extern tuple_type
 extern type_is_subtype
@@ -1141,7 +1141,7 @@ DEF_FUNC_LOCAL pk_save_bytes, 8 ; + 1 push = 16, 16-aligned
     mov rsi, [r12 + PyBytesObject.ob_size]
     call bytes_latin1_to_str
     mov rdx, rax
-    mov rsi, [rel PKS(encode)]
+    LOAD_PKS rsi, encode
     mov rcx, [rel PKN(latin1)]
 .call:
     mov rdi, r12
@@ -2397,7 +2397,7 @@ DEF_FUNC_LOCAL pk_which_module, PWM_FRAME
 .search:
     mov qword [rbp - PWM_POS], 0
 .next:
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - PWM_POS]
     call pk_dict_next
     mov [rbp - PWM_POS], rcx
@@ -2451,7 +2451,7 @@ DEF_FUNC_LOCAL pk_fix_imports, PFI_FRAME
     mov rsi, [rsi]
     call pk_pair
     mov [rbp - PFI_KEY], rax
-    mov rdi, [rel PKS(name_3to2)]
+    LOAD_PKS rdi, name_3to2
     mov rsi, rax
     call dict_get               ; err: seen once the key is released
     mov r12, rax
@@ -2493,7 +2493,7 @@ DEF_FUNC_LOCAL pk_fix_imports, PFI_FRAME
 .by_module:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    mov rdi, [rel PKS(import_3to2)]
+    LOAD_PKS rdi, import_3to2
     mov rsi, [rbp - PFI_MOD]
     mov rsi, [rsi]
     call dict_get
@@ -2664,7 +2664,7 @@ DEF_FUNC_LOCAL pk_save_global, PSG_FRAME
     mov rsi, [rbp - PSG_NAME]
     call pk_pair
     mov r13, rax
-    mov rdi, [rel PKS(ext_registry)]
+    LOAD_PKS rdi, ext_registry
     mov rsi, rax
     call dict_get               ; err: seen once the key is released
     xchg r13, rax
@@ -2733,7 +2733,7 @@ DEF_FUNC_LOCAL pk_save_global, PSG_FRAME
     DECREF_V rdi, rcx
     mov [rbp - PSG_I], r13
 .getattr:
-    mov rdi, [rel PKS(getattr)]
+    LOAD_PKS rdi, getattr
     call pk_save
     ERR_M1 .fail
     cmp dword [rbx + PyPickler.proto], 2
@@ -3246,7 +3246,7 @@ DEF_FUNC_LOCAL pk_new_partial, PNP_FRAME
     mov [rdi + rcx*8 + 16], rdx
     jmp .copy
 .call:
-    mov rdi, [rel PKS(partial)]
+    LOAD_PKS rdi, partial
     mov rsi, rax
     mov rdx, [r12 + 16]
     call pk_call_kw             ; err: returned once the arguments are released
@@ -3665,7 +3665,7 @@ DEF_FUNC_LOCAL pk_reducer
     leave
     jmp pk_get_item_absent_ok
 .copyreg:
-    mov rdi, [rel PKS(dispatch_table)]
+    LOAD_PKS rdi, dispatch_table
     leave
     jmp dict_get
 END_FUNC pk_reducer
@@ -3680,6 +3680,8 @@ PKD_RET   equ 16
 PKD_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC pk_dump, PKD_FRAME
     mov [rbp - PKD_OBJ], rdi
+    call pk_ensure_state
+    ERR_M1 .fail
     ; Asked for at each dump, because a subclass sets it on the instance.
     extern pickler_type
     xor eax, eax

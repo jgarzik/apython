@@ -2,6 +2,7 @@
 ; Handles IMPORT_NAME / IMPORT_FROM opcodes and module loading
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "marshal.inc"
 
@@ -38,7 +39,6 @@ extern path_is_source
 ; Marshal globals (save/restore across nested loads)
 
 ; sys module globals
-extern sys_modules_dict
 extern sys_path_list
 extern sys_module_init
 
@@ -354,13 +354,17 @@ DEF_FUNC import_init, II_FRAME
 
     ; Cache of native built-in modules for _impcore.create_builtin so
     ; import_fresh_module() can re-import any built-in after removing it from
-    ; sys.modules.
+    ; sys.modules.  Initialize the process-wide native_builtin_cache eagerly
+    ; during single-threaded startup so concurrent readers never race on init.
     call dict_new
-    mov [rel builtin_modules_cache], rax
+    INTERP_SET builtin_cache, rax, rcx
+    call dict_new
+    extern native_builtin_cache
+    mov [rel native_builtin_cache], rax
     CSTRING rdi, "sys"
     call str_intern_cstr
     mov [rbp - II_KEY], rax
-    mov rdi, [rel builtin_modules_cache]
+    INTERP_GET rdi, builtin_cache
     mov rsi, rax
     extern sys_module_obj
     mov rdx, [rel sys_module_obj]
@@ -386,18 +390,18 @@ DEF_FUNC import_init, II_FRAME
     ; Kept, borrowed, because a module-level builtin's __self__ IS this module
     ; in CPython -- `len.__self__` is <module 'builtins'> there, and pickling
     ; a builtin by name goes through it.  sys.modules holds the reference.
-    mov [rel builtins_module_obj], rax
+    INTERP_SET builtins, rax, rcx
     mov rdi, rax
     call module_intern_names
     mov rdi, [rbp - II_NAME]    ; DECREF name (module_new INCREF'd)
     call obj_decref
 
     ; dict_set(sys_modules, "builtins", builtins_module)
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - II_KEY]     ; key = "builtins"
     mov rdx, rbx
     call dict_set_str
-    mov rdi, [rel builtin_modules_cache]
+    INTERP_GET rdi, builtin_cache
     mov rsi, [rbp - II_KEY]
     mov rdx, rbx
     call dict_set_str
@@ -846,7 +850,7 @@ DEF_FUNC import_module_level, IML_FRAME
 
 .iml_have_absname:
     ; Fast path: check sys.modules[abs_name]
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - IML_ABSNAME]
     call dict_get
     ERR_PENDING .iml_fail
@@ -881,7 +885,7 @@ DEF_FUNC import_module_level, IML_FRAME
     jz .iml_fail
     DECREF_V r12, rcx
     ; Re-fetch sys.modules[abs_name] after waiting
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - IML_ABSNAME]
     call dict_get
     ERR_PENDING .iml_fail
@@ -902,8 +906,10 @@ DEF_FUNC import_module_level, IML_FRAME
 
 .iml_cached_ready:
     mov rax, [rbp - IML_MOD]
-    extern array_module_obj
-    cmp rax, [rel array_module_obj]
+    INTERP_GET rcx, array_mod
+    test rcx, rcx
+    jz .iml_have_mod
+    cmp rax, rcx
     jne .iml_have_mod
     extern array_register_abc
     call array_register_abc
@@ -1079,7 +1085,7 @@ DEF_FUNC import_module_level, IML_FRAME
     lea rdi, [r12 + PyStrObject.data]
     call str_new_heap
     mov r12, rax                ; owned to_return
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, r12
     call dict_get               ; err: tested after releasing to_return
     mov r13, rax
@@ -1176,7 +1182,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     mov qword [rbp - IF_FAILPAR], 0 ; narrows it to a failing prefix
 
     ; Check sys.modules first
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - IF_NAME]
     call dict_get
     ERR_PENDING .fail           ; nothing is held yet
@@ -1239,7 +1245,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     jz .walk_oom
     mov [rbp - IF_WPFX], rax
 
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get
     ERR_PENDING .walk_get_raised
@@ -1435,7 +1441,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     DECREF_V rax, rcx
     ; The import this waited for may have FAILED and taken the module back
     ; out, so ask sys.modules again rather than trust what was read before.
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - IF_NAME]
     call dict_get
     ERR_PENDING .cached_wait_raised
@@ -1459,7 +1465,10 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; Register array.array with collections.abc.MutableSequence on first
     ; `import array` (after sys.path is configured, matching CPython's
     ; array_modexec).
-    cmp rax, [rel array_module_obj]
+    INTERP_GET rcx, array_mod
+    test rcx, rcx
+    jz .cached_not_array
+    cmp rax, rcx
     jne .cached_not_array
     mov [rbp - IF_TMP], rax
     call array_register_abc
@@ -1496,7 +1505,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     test rax, rax
     jz .cached_pop_as_is
     mov [rbp - IF_WPFX], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get           ; err: tested below, once the prefix string is released
     mov [rbp - IF_TMP], rax
@@ -1770,7 +1779,7 @@ IIF_NAME  equ 8
 IIF_FRAME equ 16
 DEF_FUNC_LOCAL im_importlib_func, IIF_FRAME
     mov [rbp - IIF_NAME], rdi
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     CSTRING rsi, "_importlib_bootstrap"
     call ifl_get                ; err: a 0 goes to .iif_none, which returns it with what is pending
     test rax, rax
@@ -1887,7 +1896,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     mov [rbp - FL_NAME], rdi    ; save name_str
 
     ; Check sys.modules first — avoid re-loading already-imported modules
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - FL_NAME]
     call dict_get
     ERR_PENDING .fl_fail        ; nothing is held yet
@@ -1902,7 +1911,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     test rax, rax
     jz .fl_after_builtin
     mov rbx, rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - FL_NAME]
     mov rdx, rbx
     call dict_set_str
@@ -1958,7 +1967,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     mov r12, rax                ; r12 = parent name str
 
     ; Look up parent in sys.modules
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, r12
     call dict_get           ; err: tested at .fl_parent_miss, once the name is released
     mov r13, rax                ; r13 = parent module Value (or 0)
@@ -2304,7 +2313,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     call dict_set_str
     mov rdi, [rbp - IES_TMP]
     call obj_decref
@@ -2315,7 +2324,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     call module_new
     mov r13, rax
 
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx
     mov rdx, r13
     call dict_set
@@ -2324,7 +2333,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     ; Execute module body
     mov rdi, r14
     mov rsi, r15
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     mov rcx, r15
     call frame_new
     mov r12, rax
@@ -2345,7 +2354,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     call obj_decref
 
     ; Re-read sys.modules[name] in case the module replaced itself
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx
     call dict_get
     ERR_PENDING .ies_reread_fail
@@ -2375,7 +2384,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
 .ies_body_fail:
     mov rdi, r12
     call frame_free
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx
     call dict_del_opt           ; err: cleanup under body's pending exception
 .ies_reg_fail:
@@ -2725,7 +2734,7 @@ DEF_FUNC import_load_module, IF_FRAME
     mov r13, rax                ; r13 = module object (reuse r13, is_package no longer needed)
 
     ; Register in sys.modules BEFORE execution (circular import safety)
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx                ; name_str
     mov rdx, r13
     call dict_set
@@ -2737,7 +2746,7 @@ DEF_FUNC import_load_module, IF_FRAME
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
     call dict_set_str
     mov rdi, [rbp - IF_TMP]
     call obj_decref
@@ -2746,7 +2755,7 @@ DEF_FUNC import_load_module, IF_FRAME
     ; frame_new(code, globals=mod_dict, builtins, locals=mod_dict)
     mov rdi, r14                ; code
     mov rsi, r15                ; globals = module dict
-    mov rdx, [rel builtins_dict_global]  ; builtins
+    INTERP_GET_BUILTINS_DICT rdx        ; builtins
     mov rcx, r15                ; locals = module dict
     call frame_new
     mov r12, rax                ; r12 = frame
@@ -2786,7 +2795,7 @@ DEF_FUNC import_load_module, IF_FRAME
     ; what `_frozen_importlib` does), and worse, the object we created has
     ; already been released by the dict_set that overwrote it -- so `mov rax,
     ; r13` could hand back freed memory.
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx                ; name_str
     call dict_get           ; owned Value, or 0 for a miss
     ERR_PENDING .fl_reread_failed
@@ -2888,13 +2897,13 @@ DEF_FUNC import_load_module, IF_FRAME
     ; remove_module() does, so a retry re-executes the body instead of
     ; handing back an empty module.  The body may have deleted the entry
     ; itself, so look before deleting -- dict_del raises on a missing key.
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx
     call dict_get           ; err: cleanup under the body's exception; a miss and a failure both skip the delete
     test rax, rax               ; dict_get answers with an owned Value; 0 is the miss
     jz .br_not_cached
     DECREF_V rax, rcx
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rbx
     extern dict_del_opt
     call dict_del_opt           ; err: cleanup under the body's exception; the answer changes nothing below
@@ -3133,11 +3142,7 @@ import_time_accum:  resq 1
 ; The builtins module, borrowed: sys.modules holds the reference for the life
 ; of the interpreter.  A module-level builtin's __self__ is this, as CPython's
 ; is, and pickling one by name reads it.
-global builtins_module_obj
-builtins_module_obj: resq 1
 
-global builtin_modules_cache
-builtin_modules_cache: resq 1
 
 global builtin_import_key
 builtin_import_key: resq 1

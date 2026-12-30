@@ -40,6 +40,7 @@
 %define MACROS_INC
 
 %include "threadstate.inc"
+%include "interpstate.inc"
 %include "helgrind.inc"
 %include "sync.inc"
 %include "value.inc"
@@ -1000,8 +1001,8 @@ ARG15 equ 120
 %macro C_RECURSION_ENTER 1
     inc qword [gs:ThreadState.c_recursion_depth]
     mov rax, [gs:ThreadState.c_recursion_depth]
-    extern recursion_limit
-    cmp rax, [rel recursion_limit]
+    mov r11, [gs:ThreadState.interp]
+    cmp rax, [r11 + InterpState.recursion_limit]
     jg %1
 %endmacro
 

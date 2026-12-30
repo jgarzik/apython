@@ -6,6 +6,7 @@
 ; args borrowed, return a new reference.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "attach.inc"
 %include "clinic.inc"
@@ -75,12 +76,12 @@ DEF_FUNC builtin_id, BID_FRAME
 
 .id_audit:
     mov [rbp - BID_VAL], rax
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .id_ret
     extern audit_emit_cstr1
     CSTRING rdi, "builtins.id"
-    mov rsi, rax
+    mov rsi, [rbp - BID_VAL]    ; INTERP_GET clobbered rax
     call audit_emit_cstr1       ; err: tested below before decref/return
     test rax, rax
     js .id_audit_fail
@@ -1953,7 +1954,6 @@ section .text
 ;; 1 arg:  write str(prompt) to sys.stdout, flush, and read a line from sys.stdin
 ;; Fails: 0
 ;; ============================================================================
-extern sys_module_obj
 extern str_new_heap
 extern fileobj_flush_std
 extern exc_EOFError_type
@@ -1992,7 +1992,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
 
     ; Look up current sys.stdout and sys.stdin so redirected streams (e.g.
     ; io.StringIO in unittest / code.InteractiveConsole) work like CPython.
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .inp_lost_stdin
 
@@ -2000,7 +2000,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     call str_from_cstr_heap
     push rax
     sub rsp, 8
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_STDOUT], rax
@@ -2012,7 +2012,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     call str_from_cstr_heap
     push rax
     sub rsp, 8
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_STDIN], rax
@@ -2034,7 +2034,8 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     je .inp_lost_stdout
 
     ; Emit PEP 578 builtins.input(prompt_or_None) with raw prompt object.
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .inp_audit_done
     LOAD_NONE rsi
     cmp qword [rbp - INP_NARGS], 0
@@ -2070,9 +2071,10 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     je .inp_write_prompt
     push rax
     sub rsp, 8
-    cmp qword [rel audit_hook_count], 0
+    INTERP_GET rax, audit_count
+    test rax, rax
     je .inp_rl_no_audit
-    mov rsi, rax
+    mov rsi, [rsp + 8]          ; pushed result; INTERP_GET clobbered rax
     CSTRING rdi, "builtins.input/result"
     call audit_emit_cstr1       ; err: tested below after cleanup
     test rax, rax
@@ -3260,7 +3262,7 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     mov [rbp - BBP_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     test rdi, rdi
     jz .bbp_lost
     CSTRING rdi, "breakpointhook"
@@ -3269,7 +3271,7 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     jz .bbp_lost
     mov [rbp - BBP_NAME], rax
     mov rsi, rax
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     call obj_getattr_opt        ; err: tested below
     mov [rbp - BBP_HOOK], rax
     mov rdi, [rbp - BBP_NAME]

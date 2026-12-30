@@ -3,11 +3,10 @@
 ; Companion to modules/sysmod.asm.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 
-extern sys_module_obj
-extern builtins_dict_global
 extern dict_get_str
 extern dict_set
 extern obj_getattr_opt
@@ -59,13 +58,13 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     je .sdh_none
 
     ; Verify sys.stdout is present and not None (CPython raises RuntimeError).
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .sdh_lost_stdout
     CSTRING rdi, "stdout"
     call str_from_cstr_heap
     mov [rbp - SDH_TMP], rax
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rdi, [rdi + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get_str
@@ -117,13 +116,13 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
 
     ; Fetch sys.stdout.encoding (fallback "ascii")
     mov qword [rbp - SDH_ENC], 0
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .sdh_enc_fallback
     CSTRING rdi, "stdout"
     call str_from_cstr_heap
     mov [rbp - SDH_TMP], rax
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rdi, [rdi + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get_str
@@ -283,7 +282,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     call str_from_cstr_heap
     push rax
     push rax                    ; pad
-    mov rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdi
     mov rsi, rax
     mov rdx, [rbp - SDH_VAL]
     call dict_set               ; err: tested once the name is released
@@ -344,12 +343,13 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     ; Fetch sys.stderr first so both normal reports and the non-exception
     ; TypeError diagnostic honor redirected sys.stderr (or sys.stderr = None).
     mov qword [rbp - SEH_SINK], 0
-    cmp qword [rel sys_module_obj], 0
-    je .seh_check_exc
+    INTERP_GET rax, sys_module
+    test rax, rax
+    jz .seh_check_exc
     CSTRING rdi, "stderr"
     call str_from_cstr_heap
     mov [rbp - SEH_NAME], rax
-    mov rdi, [rel sys_module_obj]
+    INTERP_GET rdi, sys_module
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below; absent/error falls back to fd 2
     mov [rbp - SEH_SINK], rax

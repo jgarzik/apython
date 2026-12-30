@@ -5,6 +5,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
+%include "interpstate.inc"
 %include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
@@ -273,6 +274,9 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     extern interp_finalizing
     cmp qword [rel interp_finalizing], 0
     jne .fpt_finalizing
+    INTERP_GET rax, id
+    test rax, rax
+    jnz .fpt_subinterp
     CSTRING rdi, "os.forkpty"
     call audit_emit_cstr0
     ERR_M1 .fpt_fail
@@ -286,9 +290,8 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call openpty
     test eax, eax
     js .fpt_err
-    extern pm_atfork_before, pm_atfork_parent, pm_atfork_child
     extern posix_run_fork_hooks
-    mov rdi, [rel pm_atfork_before]
+    INTERP_GET rdi, atfork_before
     mov esi, 1
     call posix_run_fork_hooks
     extern imp_fork_before, imp_fork_after_parent, imp_fork_after_child
@@ -310,7 +313,7 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov edx, PS_FD_CLOEXEC
     xor eax, eax
     call fcntl
-    mov rdi, [rel pm_atfork_parent]
+    INTERP_GET rdi, atfork_parent
     xor esi, esi
     call posix_run_fork_hooks
     extern posix_warn_fork_threads
@@ -335,7 +338,7 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call signal_after_fork_child
     extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
-    mov rdi, [rel pm_atfork_child]
+    INTERP_GET rdi, atfork_child
     xor esi, esi
     call posix_run_fork_hooks
 .fpt_make:
@@ -372,8 +375,11 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call psys_ret_errno
     leave
     ret
-.fpt_finalizing:
+.fpt_subinterp:
     extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "fork not supported for subinterpreters"
+    jmp .fpt_fail
+.fpt_finalizing:
     SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
     jmp .fpt_fail
 .fpt_argerr:

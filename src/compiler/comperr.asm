@@ -14,6 +14,7 @@
 ; the source line it quotes), and the warning queue.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "opcodes.inc"
@@ -961,8 +962,8 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     ; `./apython foo.py` compiles first: sys.modules is the flag for it.
     ; A warning recorded that early is held in a process-global queue and
     ; flushed by main once the interpreter is up.
-    extern sys_modules_dict
-    cmp qword [rel sys_modules_dict], 0
+        INTERP_GET rax, sys_modules
+        test rax, rax
     je .cew_defer
 
     call cew_lookup_warn_explicit
@@ -1144,7 +1145,8 @@ DEF_FUNC comp_flush_warnings, CFW_FRAME
     push rbx
     cmp dword [rel cpw_n], 0
     je .cfw_done
-    cmp qword [rel sys_modules_dict], 0
+    INTERP_GET rax, sys_modules
+        test rax, rax
     je .cfw_done
 
     mov rdi, [rel cpw_file]

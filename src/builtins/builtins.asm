@@ -6,6 +6,7 @@
 ; builtins live in builtins_num.asm and builtins_obj.asm.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "io.inc"
 
@@ -883,8 +884,7 @@ END_FUNC pr_format_i64
 PSR_SINK  equ 8
 PSR_FRAME equ 16            ; 0 pushes, 16-aligned
 DEF_FUNC print_sink_resolve, PSR_FRAME
-    extern sys_module_obj
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .psr_none
     mov [rbp - PSR_SINK], rax

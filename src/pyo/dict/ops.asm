@@ -18,7 +18,6 @@ extern dict_method_update
 extern obj_decref
 extern obj_richcompare_bool
 extern set_exception
-extern recursion_limit
 extern exc_RecursionError_type
 
 section .text

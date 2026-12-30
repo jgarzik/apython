@@ -3183,8 +3183,7 @@ DEF_FUNC generic_alias_method_reduce, GARED_FRAME
     jz .fail_inner
     push rax
     sub rsp, 8
-    extern builtins_dict_global
-    mov rdi, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdi
     mov rsi, rax
     call dict_get                       ; err: checked via test rax, rax below
     mov rcx, rax

@@ -148,13 +148,19 @@ PKS_COUNT            equ 11
 
 %ifndef PICKLE_INC_NO_EXTERN
 extern pk_names
-extern pk_state
+extern pk_ensure_state
 extern pickling_err_type
 extern unpickling_err_type
 %endif
 
 %define PKN(n) pk_names + PKN_ %+ n * 8
-%define PKS(n) pk_state + PKS_ %+ n * 8
+
+; Load a per-interpreter pickle state slot into %1.
+%macro LOAD_PKS 2
+    mov %1, [gs:ThreadState.interp]
+    mov %1, [%1 + InterpState.pk_state]
+    mov %1, [%1 + PKS_ %+ %2 * 8]
+%endmacro
 
 ; The opcodes.
 OP_MARK            equ '('

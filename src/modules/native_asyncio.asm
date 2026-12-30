@@ -6,6 +6,7 @@
 ; used by asyncio_future.asm, asyncio_tasks.asm, and asyncio_task.asm.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 %include "value.inc"
@@ -26,7 +27,6 @@ extern obj_call_n
 extern obj_decref
 extern set_exception
 extern str_from_cstr_heap
-extern sys_modules_dict
 extern tuple_new
 
 extern exc_RuntimeError_type
@@ -185,7 +185,7 @@ DEF_FUNC async_import, AI_FRAME
     jz .done
     ; import_module returns the top-level package for dotted names; fetch the
     ; actual target submodule from sys.modules when present.
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - AI_NAME]
     call dict_get_str
     test rax, rax

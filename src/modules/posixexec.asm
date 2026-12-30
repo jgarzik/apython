@@ -8,6 +8,7 @@
 ; the same vectors.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "posix.inc"
 %include "posixpath.inc"
@@ -28,6 +29,7 @@ extern bytes_type
 extern clinic_bind
 extern environ
 extern exc_IndexError_type
+extern exc_RuntimeError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_format
@@ -631,6 +633,9 @@ DEF_FUNC posix_execve, PXV_FRAME
     mov [rbp - PXV_OWNED], rax
     mov [rbp - PXV_ENVP], rax
     mov [rbp - PXV_ARGV], rax
+    INTERP_GET rax, flags
+    test rax, ISF_ISOLATED
+    jnz .isolated
     lea rcx, [rbp - PXV_SLOTS]
     call clinic_bind
     ERR_M1 .fail
@@ -705,6 +710,9 @@ DEF_FUNC posix_execve, PXV_FRAME
     test ebx, ebx
     cmovnz rsi, [rbp - PXV_SLOTS]
     call set_oserror
+    jmp .fail
+.isolated:
+    SET_EXC exc_RuntimeError_type, "exec not supported for isolated subinterpreters"
 .fail:
     POSIX_PATH_DONE [rbp - PXV_OWNED]
     mov rdi, [rbp - PXV_ARGV]

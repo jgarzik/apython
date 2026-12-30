@@ -30,6 +30,7 @@
 ; signal handlers always run on the main thread.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "methodinit.inc"
 %include "threadstate.inc"
@@ -139,6 +140,7 @@ TSTATE_ALLOC            equ (ThreadState_size + 63) & ~63
 ; What start() hands the new thread.
 struc ThreadStart
     .tstate:    resq 1      ; its ThreadState, zeroed
+    .interp:    resq 1      ; the parent's InterpState, inherited
     .bootstrap: resq 1      ; _thread._bootstrap
     .argv:      resq 3      ; function, args, kwargs: the bootstrap's arguments
     .sigmask:   resb 128    ; parent's sigset_t, restored once gs/altstack are live
@@ -234,6 +236,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
 
     mov rdi, [rbx + ThreadStart.tstate]
     call tstate_install
+    mov rax, [rbx + ThreadStart.interp]
+    mov [gs:ThreadState.interp], rax
     extern faulthandler_install_altstack
     call faulthandler_install_altstack
     mov edi, [rel rt_tstate_key]
@@ -294,6 +298,37 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     DECREF_V rdi, rcx
     mov rdi, rbx
     call ap_free
+
+    mov edi, 1
+    call thread_worker_exit
+
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC thread_entry
+
+;; ============================================================================
+;; thread_worker_exit(edi = dec_tc_running) -> void
+;;
+;; Tear down the calling worker thread's ThreadState, flush BRC/GC/QSBR/pool
+;; state, unlink from the STW thread list, recycle its tid, release all
+;; per-thread libc buffers and altstack, and free the ThreadState allocation.
+;; ============================================================================
+TWE_VAL   equ 8
+TWE_DEC   equ 16
+TWE_FRAME equ 24                ; + 5 pushes = 64, 16-aligned
+DEF_FUNC thread_worker_exit, TWE_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [rbp - TWE_DEC], edi
 
     ; Release Python state while the thread still owns the GIL.
     extern native_asyncio_clear_running_loop
@@ -372,9 +407,9 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     lea rdi, [r15 + SEM_SIZE]
     call rt_mutex_lock
     mov rdi, r15
-    lea rsi, [rbp - TE_VAL]
+    lea rsi, [rbp - TWE_VAL]
     call sem_getvalue
-    cmp dword [rbp - TE_VAL], 0
+    cmp dword [rbp - TWE_VAL], 0
     jg .te_sent_unlock
     mov rdi, r15
     call sem_post
@@ -428,7 +463,14 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov edi, [r12 + ThreadState.ts_tid]
     extern rt_tid_free
     call rt_tid_free
+    cmp dword [rbp - TWE_DEC], 0
+    je .te_skip_tc_dec
     lock dec qword [rel tc_running]
+    mov rax, [r12 + ThreadState.interp]
+    test rax, rax
+    jz .te_skip_tc_dec
+    lock dec qword [rax + InterpState.thread_count]
+.te_skip_tc_dec:
 
     ; Past this line the thread is detached/unlinked and touches no Python state.
     mov rdi, [r12 + ThreadState.trash_buf]
@@ -472,7 +514,6 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov rdi, r12
     call free
 
-    xor eax, eax
     pop r15
     pop r14
     pop r13
@@ -480,7 +521,7 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     pop rbx
     leave
     ret
-END_FUNC thread_entry
+END_FUNC thread_worker_exit
 
 ;; ============================================================================
 ;; _threadcore.start(bootstrap, function, args, kwargs) -> the thread's ident
@@ -534,6 +575,12 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     mov ecx, TSTATE_ALLOC / 8
     xor eax, eax
     rep stosq
+    mov rax, [gs:ThreadState.interp]
+    mov [rbx + ThreadStart.interp], rax
+    test rax, rax
+    jz .ts_no_icnt
+    lock inc qword [rax + InterpState.thread_count]
+.ts_no_icnt:
 
     ; Enable free-threaded synchronization BEFORE spawning the worker,
     ; serialized against unlatching via rt_thread_starting.
@@ -610,6 +657,10 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
 .ts_create_failed:
     extern rt_cancel_thread_start
     call rt_cancel_thread_start
+    mov rax, [rbx + ThreadStart.interp]
+    test rax, rax
+    jz .ts_failed
+    lock dec qword [rax + InterpState.thread_count]
 .ts_failed:
     ; Nothing started: give back what the thread would have released.
     mov rdi, [rbx + ThreadStart.tstate]
@@ -648,6 +699,11 @@ global thread_running_reset
 DEF_FUNC_BARE thread_running_reset
     HG_DISABLE_CHECKING_SYM tc_running, 8
     mov qword [rel tc_running], 0
+    mov rax, [gs:ThreadState.interp]
+    test rax, rax
+    jz .done
+    mov qword [rax + InterpState.thread_count], 0
+.done:
     ret
 END_FUNC thread_running_reset
 
@@ -1127,6 +1183,40 @@ DEF_FUNC_LOCAL tc_set_interval
     leave
     ret
 END_FUNC tc_set_interval
+
+;; ============================================================================
+;; tc_is_main_interp(args, nargs) -> rax = owned bool
+;; Return True iff the current interpreter is the main interpreter (id == 0).
+;; ============================================================================
+DEF_FUNC_LOCAL tc_is_main_interp
+    INTERP_GET rax, id
+    test rax, rax
+    jz .main
+    RET_FALSE
+    leave
+    ret
+.main:
+    RET_TRUE
+    leave
+    ret
+END_FUNC tc_is_main_interp
+
+;; ============================================================================
+;; tc_daemon_allowed(args, nargs) -> rax = owned bool
+;; Return False in isolated subinterpreters, True otherwise.
+;; ============================================================================
+DEF_FUNC_LOCAL tc_daemon_allowed
+    INTERP_GET rax, flags
+    test rax, ISF_ISOLATED
+    jnz .denied
+    RET_TRUE
+    leave
+    ret
+.denied:
+    RET_FALSE
+    leave
+    ret
+END_FUNC tc_daemon_allowed
 
 ;; ============================================================================
 ;; OwnedLock: non-reentrant owner-tracked context-manager lock for _io.
@@ -2808,6 +2898,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_internal_lock_new, tc_n_internal_lock_new
     MODULE_ADD_FUNC tc_get_interval,   tc_n_get_interval
     MODULE_ADD_FUNC tc_set_interval,   tc_n_set_interval
+    MODULE_ADD_FUNC tc_is_main_interp, tc_n_is_main_interp
+    MODULE_ADD_FUNC tc_daemon_allowed, tc_n_daemon_allowed
 
     ; _thread.allocate_lock and its older name, and LockType
 %macro ADD_ALLOCATE 1
@@ -3066,6 +3158,8 @@ tc_n_owned_lock_new:    db "owned_lock_new", 0
 tc_n_internal_lock_new: db "internal_lock_new", 0
 tc_n_get_interval:      db "get_interval", 0
 tc_n_set_interval:      db "set_interval", 0
+tc_n_is_main_interp:    db "is_main_interpreter", 0
+tc_n_daemon_allowed:    db "daemon_threads_allowed", 0
 tc_n_sentinels:         db "sentinels", 0
 ol_tp_name:             db "_threadcore.OwnedLock", 0
 il_tp_name:             db "_threadcore.InternalLock", 0

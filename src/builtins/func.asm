@@ -11,6 +11,7 @@
 ; asks through builtin_should_bind.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "builtindoc.inc"
 %include "clinic.inc"
@@ -294,8 +295,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     mov rsi, [rbx + PyBuiltinObject.func_module]
     test rsi, rsi
     jz .bfg_missing
-    extern sys_modules_dict
-    mov rdi, [rel sys_modules_dict]
+        INTERP_GET rdi, sys_modules
     test rdi, rdi
     jz .bfg_missing
     extern dict_get
@@ -303,8 +303,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     test rax, rax
     jnz .bfg_self_ret
 .bfg_missing:
-    extern builtins_module_obj
-    mov rax, [rel builtins_module_obj]
+        INTERP_GET rax, builtins
     test rax, rax
     jz .bfg_no_module
     INCREF rax

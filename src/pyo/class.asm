@@ -532,7 +532,6 @@ IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ;; list_richcompare is.  A NULL rather than a raise, so the container reprs
 ;; still get to free their buffers on the way out.
 ;; ============================================================================
-extern recursion_limit
 extern exc_RecursionError_type
 DEF_FUNC instance_repr
     xor esi, esi                ; repr() asked, so report __repr__

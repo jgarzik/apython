@@ -9,6 +9,7 @@
 ;     with feed, close, flush, _parse_whole, _setevents, target, entity, version.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "threadstate.inc"
 
@@ -40,7 +41,6 @@ extern import_module
 extern obj_repr
 extern runtime_warn
 extern str_concat
-extern sys_modules_dict
 extern add_method_to_dict_checked
 extern dict_add_new
 extern ap_free
@@ -55,11 +55,9 @@ extern dict_get
 extern dict_new
 extern dict_set
 extern et_add_getset
-extern et_comment_factory
 extern et_element_type
 extern et_ensure_children
 extern et_parseerror_type
-extern et_pi_factory
 extern exc_AssertionError_type
 extern exc_AttributeError_type
 extern exc_IndexError_type
@@ -474,7 +472,7 @@ DEF_FUNC_LOCAL tb_method_init, TBI_FRAME
     cmp rax, rdx
     jne .set_cf
 .def_cf:
-    mov rax, [rel et_comment_factory]
+    INTERP_GET rax, et_comment_fac
     test rax, rax
     jnz .set_cf
     LOAD_NONE rax
@@ -493,7 +491,7 @@ DEF_FUNC_LOCAL tb_method_init, TBI_FRAME
     cmp rax, rdx
     jne .set_pf
 .def_pf:
-    mov rax, [rel et_pi_factory]
+    INTERP_GET rax, et_pi_fac
     test rax, rax
     jnz .set_pf
     LOAD_NONE rax
@@ -2294,7 +2292,7 @@ DEF_FUNC_LOCAL xp_cb_unknown_encoding, CBUE_FRAME
     lea rdi, [rel etp_s_pyexpat]
     call str_from_cstr_heap
     mov [rbp - CBUE_STR], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get                       ; err: propagated via xp_err
     test rax, rax

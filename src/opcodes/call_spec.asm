@@ -47,7 +47,6 @@ extern eval_exception_unwind
 extern frame_alloc_inline
 extern frame_free
 extern func_type
-extern builtins_dict_global
 extern obj_decref
 extern obj_decref_local_zero
 extern obj_decref_shared_p
@@ -232,7 +231,7 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov rdx, [rdi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .cs_store_b
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .cs_store_b:
     mov [r11 + PyFrame.builtins], rdx
     mov edx, [rdi + PyFuncObject.func_ns_flags]
@@ -409,7 +408,7 @@ DEF_FUNC_BARE op_call_bound_method
     mov rdx, [rdi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .cbm_store_b
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .cbm_store_b:
     mov [r11 + PyFrame.builtins], rdx
     mov edx, [rdi + PyFuncObject.func_ns_flags]
@@ -1052,7 +1051,7 @@ DEF_FUNC_BARE op_call_type_init
     mov rdx, [rdi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .cti_store_b
-    mov rdx, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rdx
 .cti_store_b:
     mov [r11 + PyFrame.builtins], rdx
     mov edx, [rdi + PyFuncObject.func_ns_flags]

@@ -18,7 +18,6 @@ extern bc_prepare_name
 
 ; --- the rest of the tree ---
 extern str_data_cmp
-extern builtins_dict_global
 extern dict_new
 extern eval_frame
 extern exc_TypeError_type
@@ -719,7 +718,11 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     call func_get_code
     mov rdi, rax
     mov rsi, [r13 + PyFuncObject.func_globals]  ; globals from body func
-    mov rdx, [rel builtins_dict_global]         ; builtins dict
+    mov rdx, [r13 + PyFuncObject.func_builtins] ; builtins from body func
+    test rdx, rdx
+    jnz .cb_have_bi
+    INTERP_GET_BUILTINS_DICT rdx
+.cb_have_bi:
     mov rcx, r15                                ; class_dict as locals
     call frame_new
     mov r12, rax            ; r12 = new frame

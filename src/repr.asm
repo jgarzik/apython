@@ -39,7 +39,6 @@ RS_PTR   equ 0
 RS_RSP   equ 8
 
 section .text
-extern recursion_limit
 
 ; obj_repr returns NULL both for "this type has no repr" and for "the repr
 ; raised".  A container propagating that NULL must have an exception pending,
@@ -89,7 +88,8 @@ END_FUNC repr_check_active
 global repr_push
 DEF_FUNC_BARE repr_push
     mov rax, [gs:ThreadState.repr_depth]
-    cmp rax, [rel recursion_limit]
+    mov rcx, [gs:ThreadState.interp]
+    cmp rax, [rcx + InterpState.recursion_limit]
     jge .rp_overflow
     cmp rax, [gs:ThreadState.repr_stack_cap]
     jl .rp_have_room

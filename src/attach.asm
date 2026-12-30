@@ -664,6 +664,9 @@ section .rodata
 align 8
 extern monitoring_after_fork_child
 extern sharded_rc_reset_after_fork
+extern interp_reset_after_fork
+extern xx_reset_after_fork
+extern xxch_reset_after_fork
 ; Ordered table of post-fork child reset hooks.  Every hook receives
 ; rdi = surviving ThreadState* (ignored by zero-arg hooks).
 rt_fork_reset_table:
@@ -679,6 +682,9 @@ rt_fork_reset_table:
     dq stw_reset_after_fork
     dq gc_reset_after_fork
     dq subclass_reset_after_fork
+    dq interp_reset_after_fork
+    dq xx_reset_after_fork
+    dq xxch_reset_after_fork
     dq faultdump_after_fork
     dq faulthandler_after_fork
     dq 0

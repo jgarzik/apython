@@ -7,6 +7,7 @@
 ; dump(), dumps(), load() and loads() make one of their own and need no turn.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "value.inc"
 %include "methodinit.inc"
@@ -80,7 +81,6 @@ extern str_from_cstr_heap
 extern str_intern_cstr
 extern str_method_split
 extern str_type
-extern sys_modules_dict
 extern tuple_new
 extern tuple_type
 extern type_call
@@ -462,7 +462,7 @@ DEF_FUNC pk_import, PIM_FRAME
     call import_module
     ERR_NULL .fail
     DECREF_V rax, rcx
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rbp - PIM_NAME]
     call pk_get_item_absent_ok  ; err: passed on
     test rax, rax
@@ -2309,16 +2309,19 @@ END_FUNC ul_fn_loads
 ;; ############################################################################
 
 ;; ============================================================================
-;; pk_state_init() -> rax = 0; pk_state has what copyreg, _compat_pickle, codecs
-;;   and functools give
+;; pk_state_init(rdi = int64[PKS_COUNT] *state) -> rax = 0
+;; Populates state with what copyreg, _compat_pickle, codecs and functools give
+;; in the current interpreter.
 ;; Fails: -1
 ;; ============================================================================
 PSI_NAME  equ 8
 PSI_OBJ   equ 16
-PSI_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+PSI_STATE equ 24
+PSI_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL pk_state_init, PSI_FRAME
     push rbx
     push r12
+    mov [rbp - PSI_STATE], rdi
     xor ebx, ebx
 .row:
     imul r12, rbx, 24
@@ -2355,7 +2358,7 @@ DEF_FUNC_LOCAL pk_state_init, PSI_FRAME
     IS_OBJ_TYPE rax, dict_type
     jne .bad
 .store:
-    lea rcx, [rel pk_state]
+    mov rcx, [rbp - PSI_STATE]
     xchg rax, [rcx + rbx*8]
     XDECREF_V rax, rcx
     inc ebx
@@ -2382,6 +2385,123 @@ DEF_FUNC_LOCAL pk_state_init, PSI_FRAME
     leave
     ret
 END_FUNC pk_state_init
+
+;; ============================================================================
+;; pk_ensure_state() -> rax = 0 on success, -1 on failure
+;; Lazily allocates and populates InterpState.pk_state for the current
+;; interpreter so copyreg/codecs/functools tables stay strictly per-interpreter.
+;; Fails: -1
+;; ============================================================================
+global pk_ensure_state
+DEF_FUNC pk_ensure_state, 8     ; + 1 push = 16, 16-aligned
+    push rbx
+    INTERP_GET rax, pk_state
+    test rax, rax
+    jnz .ok
+    mov edi, PKS_COUNT * 8
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov rbx, rax
+    mov rdi, rax
+    xor esi, esi
+    mov edx, PKS_COUNT * 8
+    extern ap_memset
+    call ap_memset
+    mov rdi, rbx
+    call pk_state_init          ; err: checked via test/js .fail_free
+    test rax, rax
+    js .fail_free
+    ; Publish (handle concurrent init within same interpreter cleanly).
+    mov rcx, [gs:ThreadState.interp]
+    xor eax, eax
+    lock cmpxchg [rcx + InterpState.pk_state], rbx
+    jnz .fail_free_ok
+.ok:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.fail_free_ok:
+    xor ecx, ecx
+.drop_dup:
+    cmp ecx, PKS_COUNT
+    jae .free_dup
+    mov rdi, [rbx + rcx*8]
+    push rcx
+    sub rsp, 8
+    XDECREF_V rdi, rdx
+    add rsp, 8
+    pop rcx
+    inc ecx
+    jmp .drop_dup
+.free_dup:
+    mov rdi, rbx
+    call ap_free
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.fail_free:
+    xor ecx, ecx
+.drop_err:
+    cmp ecx, PKS_COUNT
+    jae .free_err
+    mov rdi, [rbx + rcx*8]
+    push rcx
+    sub rsp, 8
+    XDECREF_V rdi, rdx
+    add rsp, 8
+    pop rcx
+    inc ecx
+    jmp .drop_err
+.free_err:
+    mov rdi, rbx
+    call ap_free
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+.oom:
+    SET_EXC exc_RuntimeError_type, "out of memory initializing pickle state"
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC pk_ensure_state
+
+;; ============================================================================
+;; pk_clear_interp() -> void
+;; Release the current subinterpreter's InterpState.pk_state array.
+;; ============================================================================
+global pk_clear_interp
+DEF_FUNC pk_clear_interp, 16    ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    mov rax, [gs:ThreadState.interp]
+    test rax, rax
+    jz .done
+    xor ebx, ebx
+    xchg rbx, [rax + InterpState.pk_state]
+    test rbx, rbx
+    jz .done
+    xor r12d, r12d
+.loop:
+    cmp r12d, PKS_COUNT
+    jae .free
+    mov rdi, [rbx + r12*8]
+    XDECREF_V rdi, rdx
+    inc r12d
+    jmp .loop
+.free:
+    mov rdi, rbx
+    call ap_free
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pk_clear_interp
 
 ;; ============================================================================
 ;; pk_make_exc(rdi = a name, rsi = the base) -> rax = the exception class
@@ -2586,11 +2706,6 @@ DEF_FUNC pickle_module_create, PMC_FRAME
     push rbx
     push r12
     call pk_types_init
-    cmp qword [rel PKS(partial)], 0
-    jne .state_ready
-    call pk_state_init
-    ERR_M1 .fail
-.state_ready:
     call dict_new
     mov r12, rax
     xor ebx, ebx
@@ -2651,11 +2766,9 @@ END_FUNC pickle_module_create
 section .bss
 alignb 8
 global pk_names
-global pk_state
 global pickling_err_type
 global unpickling_err_type
 pk_names:            resq PKN_COUNT
-pk_state:            resq PKS_COUNT
 pickle_err_type:     resq 1
 pickling_err_type:   resq 1
 unpickling_err_type: resq 1

@@ -27,7 +27,6 @@ extern type_type
 extern obj_richcompare
 extern obj_richcompare_bool
 extern obj_as_index_seq
-extern recursion_limit
 extern exc_RecursionError_type
 extern str_type
 extern str_char_table

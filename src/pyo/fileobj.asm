@@ -2,6 +2,7 @@
 ; Provides write/flush/fileno/isatty/readable/writable/seekable/close methods
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "attach.inc"
 %include "threadstate.inc"
@@ -608,9 +609,8 @@ DEF_FUNC fileobj_flush_std, FFS_FRAME
     mov [rbp - FFS_EXC], rax
     mov qword [gs:ThreadState.current_exception], 0
 
-    extern sys_module_obj
     extern dict_get_str
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .ffs_fallback
     mov rax, [rax + PyModuleObject.mod_dict]

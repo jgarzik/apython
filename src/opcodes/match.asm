@@ -16,6 +16,7 @@
 ; rbx has already been advanced past the 2-byte instruction word.
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "opcodes.inc"
 section .text.hot
@@ -1036,8 +1037,7 @@ ID_HOOK   equ 24
 ID_FRAME  equ 32            ; 0 pushes, 16-aligned
 DEF_FUNC_LOCAL intrinsic_display, ID_FRAME
     mov [rbp - ID_VAL], rdi
-    extern sys_module_obj
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .id_ok
     mov [rbp - ID_HOOK], rax

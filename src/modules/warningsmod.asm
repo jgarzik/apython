@@ -5,6 +5,7 @@
 ; and module state (filters, _defaultaction, _onceregistry).
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "opcodes.inc"
 %include "sync.inc"
@@ -57,8 +58,6 @@ extern exc_DeprecationWarning_type
 extern exc_PendingDeprecationWarning_type
 extern exc_ImportWarning_type
 extern exc_ResourceWarning_type
-extern sys_modules_dict
-extern sys_module_obj
 extern code_addr2line
 extern pc_is_dynload_path
 
@@ -466,8 +465,11 @@ DEF_FUNC_LOCAL wm_find_caller, WFC_FRAME
     jmp .resolve_mod_reg
 
 .no_frame:
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
+    test rax, rax
+    jz .no_frame_noglb
     mov rax, [rax + PyModuleObject.mod_dict]
+.no_frame_noglb:
     mov [rbp - WFC_GLB], rax
     lea rdi, [rel wm_s_sys]
     call str_from_cstr_heap
@@ -579,13 +581,13 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     mov [rbp - WLA_FB], rsi
     mov [rbp - WLA_ISFLT], rdx
 
-    mov rax, [rel sys_modules_dict]
+    INTERP_GET rax, sys_modules
     test rax, rax
     jz .use_fb
     lea rdi, [rel wm_s_warnings]
     call str_from_cstr_heap
     mov [rbp - WLA_KEY], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get_quiet
     mov [rbp - WLA_MOD], rax
@@ -619,11 +621,12 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .ret_val
-    ; Update wm_last_filters cache atomically; decref previous outside lock.
+    ; Update per-interpreter wm_last_filters cache atomically; decref previous outside lock.
     INCREF_V rax, rcx
     RT_LOCK_GATED wm_state_lock
-    mov rdi, [rel wm_last_filters]
-    mov [rel wm_last_filters], rax
+    mov rdx, [gs:ThreadState.interp]
+    mov rdi, [rdx + InterpState.wm_last_filters]
+    mov [rdx + InterpState.wm_last_filters], rax
     RT_UNLOCK_GATED wm_state_lock
     test rdi, rdi
     jz .ret_val
@@ -639,7 +642,7 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     cmp qword [rbp - WLA_ISFLT], 0
     je .fb_plain
     RT_LOCK_GATED wm_state_lock
-    mov rax, [rel wm_last_filters]
+    INTERP_GET rax, wm_last_filters
     test rax, rax
     jnz .fb_locked_inc
     mov rax, [rbp - WLA_FB]
@@ -1522,13 +1525,13 @@ DEF_FUNC_LOCAL wm_show_warning, WSW_FRAME
     mov qword [rbp - WSW_SHOW], 0
     mov qword [rbp - WSW_WCLS], 0
 
-    mov rax, [rel sys_modules_dict]
+    INTERP_GET rax, sys_modules
     test rax, rax
     jz .stderr_fallback
     lea rdi, [rel wm_s_warnings]
     call str_from_cstr_heap
     mov [rbp - WSW_KEY], rax
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, rax
     call dict_get_quiet
     mov [rbp - WSW_MOD], rax
@@ -2871,8 +2874,9 @@ DEF_FUNC warnings_module_create, WMC_FRAME
     RT_LOCK_GATED wm_state_lock
     mov rdi, [rel wm_filters]
     mov [rel wm_filters], rax
-    mov rsi, [rel wm_last_filters]
-    mov [rel wm_last_filters], rax
+    mov rdx, [gs:ThreadState.interp]
+    mov rsi, [rdx + InterpState.wm_last_filters]
+    mov [rdx + InterpState.wm_last_filters], rax
     RT_UNLOCK_GATED wm_state_lock
     push rsi
     sub rsp, 8
@@ -2974,7 +2978,6 @@ alignb 4
 wm_state_lock:      resd 1
 alignb 8
 wm_filters:         resq 1
-wm_last_filters:    resq 1
 wm_defaultaction:   resq 1
 wm_onceregistry:    resq 1
 wm_filters_version: resq 1

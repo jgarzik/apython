@@ -2,6 +2,7 @@
 ; Creates the sys module with standard attributes
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "clinic.inc"
 
@@ -22,6 +23,7 @@ extern bool_true
 extern bool_false
 extern dict_new
 extern str_intern
+extern str_intern_cstr
 extern list_new
 extern list_append
 extern tuple_new
@@ -431,7 +433,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
 
     ; Create sys.modules dict
     call dict_new
-    mov [rel sys_modules_dict], rax
+    INTERP_SET sys_modules, rax, rcx
     mov r14, rax                ; r14 = modules dict
 
     ; Create sys module dict
@@ -1551,6 +1553,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
     mov rsi, r15                ; dict
     call module_new
     mov [rel sys_module_obj], rax
+    INTERP_SET sys_module, rax, rcx
 
     ; Register sys in sys.modules
     lea rdi, [rel sm_sys]
@@ -1741,8 +1744,7 @@ END_FUNC sys_clear_type_cache_func
 DEF_FUNC_LOCAL sys_getrecursionlimit_func
     test rsi, rsi
     jnz .sgrl_args
-    mov rax, [rel recursion_limit]
-    extern recursion_limit
+    INTERP_GET rax, recursion_limit
     V_PACK_I64 rax, rdx
     leave
     ret
@@ -1777,7 +1779,7 @@ DEF_FUNC_LOCAL sys_setrecursionlimit_func, SRL_FRAME
     mov rcx, [gs:ThreadState.recursion_depth]
     cmp rax, rcx
     jle .srl_too_low
-    mov [rel recursion_limit], rax
+    INTERP_SET recursion_limit, rax, rdx
     RET_NONE
     leave
     ret
@@ -1915,7 +1917,7 @@ END_FUNC sys_getdefaultencoding_func
 DEF_FUNC_LOCAL sys_get_int_max_str_digits_func
     test rsi, rsi
     jne .get_imsd_error
-    mov rdi, [rel sys_int_max_str_digits]
+    INTERP_GET rdi, int_max_str_digits
     call val_from_i64
     leave
     ret
@@ -1970,7 +1972,7 @@ DEF_FUNC_LOCAL sys_set_int_max_str_digits_func, SIM_FRAME
     jl .set_imsd_value_error
 
 .set_imsd_ok:
-    mov [rel sys_int_max_str_digits], rax
+    INTERP_SET int_max_str_digits, rax, rcx
     RET_NONE
     leave
     ret
@@ -2072,7 +2074,7 @@ SGPL_VAL   equ 16
 SGPL_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
 global sys_get_path_list
 DEF_FUNC sys_get_path_list, SGPL_FRAME
-    mov rax, [rel sys_module_obj]
+    INTERP_GET rax, sys_module
     test rax, rax
     jz .sgpl_none
     mov rax, [rax + PyModuleObject.mod_dict]
@@ -2081,7 +2083,7 @@ DEF_FUNC sys_get_path_list, SGPL_FRAME
     lea rdi, [rel sm_path]
     call str_from_cstr_heap
     mov [rbp - SGPL_KEY], rax
-    mov rdx, [rel sys_module_obj]
+    INTERP_GET rdx, sys_module
     mov rdi, [rdx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get_str           ; rax = owned Value or 0
@@ -2108,6 +2110,614 @@ DEF_FUNC sys_get_path_list, SGPL_FRAME
     leave
     ret
 END_FUNC sys_get_path_list
+
+;; ============================================================================
+;; sm_clone_list_attr(rdi = main sys dict, rsi = new sys dict, rdx = attr cstr)
+;;   -> void
+;; Copies a list attribute (e.g. sys.path, sys.argv, sys.warnoptions) from
+;; main's sys dict into a fresh list on the subinterpreter's sys dict.
+;; ============================================================================
+SCLA_SRC   equ 8
+SCLA_DST   equ 16
+SCLA_NAME  equ 24
+SCLA_KEY   equ 32
+SCLA_FRAME equ 40               ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL sm_clone_list_attr, SCLA_FRAME
+    push rbx
+    mov [rbp - SCLA_SRC], rdi
+    mov [rbp - SCLA_DST], rsi
+    mov [rbp - SCLA_NAME], rdx
+    mov rdi, rdx
+    call str_intern_cstr
+    mov [rbp - SCLA_KEY], rax
+    mov rdi, [rbp - SCLA_SRC]
+    mov rsi, rax
+    call dict_get_str
+    mov rbx, rax                ; owned value from main sys dict, or 0
+    test rbx, rbx
+    jz .empty_list
+    V_TEST_PTR rbx, rcx
+    ja .drop_empty
+    IS_OBJ_TYPE rbx, list_type
+    jne .drop_empty
+    mov rdi, rbx
+    extern list_copy
+    call list_copy
+    mov rdi, rbx
+    mov rbx, rax                ; rbx = new list copy
+    call obj_decref
+    jmp .store
+.drop_empty:
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+.empty_list:
+    xor edi, edi
+    call list_new
+    mov rbx, rax
+.store:
+    mov rdi, [rbp - SCLA_DST]
+    mov rsi, [rbp - SCLA_KEY]
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, [rbp - SCLA_KEY]
+    call obj_decref
+    pop rbx
+    leave
+    ret
+END_FUNC sm_clone_list_attr
+
+;; ============================================================================
+;; sys_snapshot_startup() -> void
+;; Snapshot main's pristine sys.__dict__, builtins.__dict__, sys.path,
+;; sys.argv, and sys.warnoptions right before user code runs so new
+;; subinterpreters never inherit runtime mutations made by main.
+;; ============================================================================
+DEF_FUNC sys_snapshot_startup, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .done
+    mov rbx, [rax + PyModuleObject.mod_dict]
+    mov rdi, rbx
+    extern dict_copy_shallow
+    call dict_copy_shallow
+    mov [rel startup_sys_dict], rax
+    test rax, rax
+    jz .snap_bi
+    ; Copy startup sys.path, sys.argv, sys.warnoptions into startup_sys_dict
+    ; so mutations to main's lists cannot alter the snapshot.
+    mov rdi, rbx
+    mov rsi, rax
+    lea rdx, [rel sm_path]
+    call sm_clone_list_attr
+    mov rdi, rbx
+    mov rsi, [rel startup_sys_dict]
+    lea rdx, [rel sm_argv]
+    call sm_clone_list_attr
+    mov rdi, rbx
+    mov rsi, [rel startup_sys_dict]
+    lea rdx, [rel sm_warnoptions]
+    call sm_clone_list_attr
+.snap_bi:
+    extern builtins_dict_global
+    mov rdi, [rel builtins_dict_global]
+    test rdi, rdi
+    jz .done
+    call dict_copy_shallow
+    mov [rel startup_builtins_dict], rax
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC sys_snapshot_startup
+
+;; ============================================================================
+;; sys_module_clone_subinterp() -> eax = 0 on success, -1 on OOM
+;;
+;; Initialize the current subinterpreter's isolated sys, builtins, and __main__
+;; modules, fresh sys.modules, and fresh builtin_cache.  Must be called on the
+;; subinterpreter's own thread with ThreadState.interp already installed.
+;; ============================================================================
+SMCS_KEY   equ 8
+SMCS_MAIN  equ 16               ; pristine startup sys dict
+SMCS_FRAME equ 24               ; + 5 pushes = 64, 16-aligned
+DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r15, [gs:ThreadState.interp]
+    mov rax, [rel startup_sys_dict]
+    test rax, rax
+    jnz .have_src_sys
+    mov rax, [rel sys_module_obj]
+    mov rax, [rax + PyModuleObject.mod_dict]
+.have_src_sys:
+    mov [rbp - SMCS_MAIN], rax
+
+    ; Fresh per-interpreter sys.modules and core builtin_cache.
+    call dict_new
+    test rax, rax
+    jz .oom
+    mov r14, rax
+    mov [r15 + InterpState.sys_modules], r14
+
+    call dict_new
+    test rax, rax
+    jz .oom
+    mov r13, rax
+    mov [r15 + InterpState.builtin_cache], r13
+
+    ; Shallow-copy startup sys.__dict__, then replace mutable interpreter-owned
+    ; containers (modules, path, argv, warnoptions, meta_path, path_hooks,
+    ; path_importer_cache) and drop main's stdio streams (recreated by
+    ; _io._init_stdio() in xx_run_bootstrap).
+    mov rdi, [rbp - SMCS_MAIN]
+    call dict_copy_shallow
+    test rax, rax
+    jz .oom
+    mov r12, rax                ; r12 = new sys dict
+
+    ; Clear main's stdio attributes so _io._init_stdio() builds fresh streams.
+%macro SMCS_CLEAR_STDIO 1
+    CSTRING rdi, %1
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    LOAD_NONE rdx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+%endmacro
+    SMCS_CLEAR_STDIO "stdin"
+    SMCS_CLEAR_STDIO "stdout"
+    SMCS_CLEAR_STDIO "stderr"
+    SMCS_CLEAR_STDIO "__stdin__"
+    SMCS_CLEAR_STDIO "__stdout__"
+    SMCS_CLEAR_STDIO "__stderr__"
+
+    lea rdi, [rel sm_modules]
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, r14
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    mov rdi, [rbp - SMCS_MAIN]
+    mov rsi, r12
+    lea rdx, [rel sm_path]
+    call sm_clone_list_attr
+
+    mov rdi, [rbp - SMCS_MAIN]
+    mov rsi, r12
+    lea rdx, [rel sm_argv]
+    call sm_clone_list_attr
+
+    mov rdi, [rbp - SMCS_MAIN]
+    mov rsi, r12
+    lea rdx, [rel sm_warnoptions]
+    call sm_clone_list_attr
+
+    xor edi, edi
+    call list_new
+    lea rdi, [rel sm_meta_path]
+    mov rsi, rax
+    mov rdx, r12
+    call sm_add_owned
+
+    xor edi, edi
+    call list_new
+    lea rdi, [rel sm_path_hooks]
+    mov rsi, rax
+    mov rdx, r12
+    call sm_add_owned
+
+    call dict_new
+    lea rdi, [rel sm_path_importer_cache]
+    mov rsi, rax
+    mov rdx, r12
+    call sm_add_owned
+
+    ; Wrap sys_dict into a fresh sys module object.
+    lea rdi, [rel sm_sys]
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, rax
+    mov rsi, r12
+    call module_new
+    mov rbx, rax                ; rbx = new sys module (owned)
+    mov rdi, r12
+    call obj_decref             ; module_new INCREF'd r12
+    mov rdi, rbx
+    extern module_intern_names
+    call module_intern_names
+    mov [r15 + InterpState.sys_module], rbx
+    mov rdi, r14
+    mov rsi, [rbp - SMCS_KEY]
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, r13
+    mov rsi, [rbp - SMCS_KEY]
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    ; Fresh builtins module wrapping a shallow copy of startup_builtins_dict.
+    mov rdi, [rel startup_builtins_dict]
+    test rdi, rdi
+    jnz .have_src_bi
+    mov rdi, [rel builtins_dict_global]
+.have_src_bi:
+    call dict_copy_shallow
+    test rax, rax
+    jz .oom
+    mov r12, rax
+    CSTRING rdi, "builtins"
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, rax
+    mov rsi, r12
+    call module_new
+    mov rbx, rax                ; rbx = new builtins module (owned)
+    mov rdi, r12
+    call obj_decref
+    mov rdi, rbx
+    call module_intern_names
+    mov [r15 + InterpState.builtins], rbx
+    mov rdi, r14
+    mov rsi, [rbp - SMCS_KEY]
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, r13
+    mov rsi, [rbp - SMCS_KEY]
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    ; Fresh __main__ module with CPython's initial namespace keys:
+    ; __name__, __doc__, __package__, __spec__, __annotations__, __builtins__.
+    ; (__loader__ is populated by _importlib_bootstrap.)
+    CSTRING rdi, "__main__"
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, rax
+    xor esi, esi
+    call module_new
+    mov rbx, rax                ; rbx = new __main__ module (owned)
+    mov [r15 + InterpState.main_mod], rbx
+    mov r12, [rbx + PyModuleObject.mod_dict]
+    mov [r15 + InterpState.globals], r12
+    mov rdi, r14
+    mov rsi, [rbp - SMCS_KEY]
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    lea rdi, [rel sm_dunder_package]
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    LOAD_NONE rdx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    lea rdi, [rel sm_dunder_spec]
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    LOAD_NONE rdx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    call dict_new
+    mov rbx, rax
+    CSTRING rdi, "__annotations__"
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    CSTRING rdi, "__builtins__"
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [r15 + InterpState.builtins]
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+
+    xor eax, eax
+    jmp .done
+.oom:
+    mov eax, -1
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sys_module_clone_subinterp
+
+;; ============================================================================
+;; subinterp_clear_state(edi = run_hooks) -> void
+;;
+;; Tear down the current subinterpreter's Python state (optionally shutdown
+;; hooks, thread-locals, modules, builtins, sys, __main__, audit hooks, intern
+;; table) while its worker thread is still ATTACHED.
+;; ============================================================================
+DEF_FUNC subinterp_clear_state
+    push rbx
+    push r12
+
+    test edi, edi
+    jz .skip_hooks
+    extern subinterp_run_shutdown_hooks
+    call subinterp_run_shutdown_hooks
+.skip_hooks:
+
+    ; Clear this worker's thread-local dict and context vars BEFORE tearing
+    ; down sys/warnings so finalizers (e.g. ResourceWarning on open files)
+    ; run with a live sys module and warning filters.
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.ts_context]
+    inc qword [gs:ThreadState.ts_context_ver]
+    test rdi, rdi
+    jz .no_ctx_clear
+    call obj_decref
+.no_ctx_clear:
+    mov rdi, [gs:ThreadState.ts_import_ns_portions]
+    test rdi, rdi
+    jz .no_ns_clear
+    mov qword [gs:ThreadState.ts_import_ns_portions], 0
+    call obj_decref
+.no_ns_clear:
+    extern tstate_list_lock
+    extern rt_mutex_lock
+    extern rt_mutex_unlock
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov r12, [gs:ThreadState.ts_dict]
+    mov qword [gs:ThreadState.ts_dict], 0
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    test r12, r12
+    jz .no_tdict_clear
+    mov rdi, r12
+    call obj_decref
+.no_tdict_clear:
+
+    mov rbx, [gs:ThreadState.interp]
+    test rbx, rbx
+    jz .done
+
+    ; Collect cyclic garbage while __main__ and imported modules are still
+    ; intact, then again after clearing __main__ (while os/sys remain live for
+    ; __del__ finalizers), matching CPython's interp_finalize_modules stages.
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    extern brc_drain_thread
+    call brc_drain_thread
+    extern gc_collect_gen
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Stage 1: remove "__main__" from sys.modules and drop main_mod WITHOUT
+    ; wiping __main__.__dict__ first, then run full GC so cyclic objects'
+    ; __del__ finalizers still see module globals (like `os`) before GC clears
+    ; the cycle (mirrors interp_finalize_modules in src/shutdown.asm).
+    mov rdi, [rbx + InterpState.sys_modules]
+    test rdi, rdi
+    jz .drop_main_mod
+    CSTRING rdi, "__main__"
+    call str_intern_cstr
+    mov r12, rax
+    mov rdi, [rbx + InterpState.sys_modules]
+    mov rsi, r12
+    extern dict_del_opt
+    call dict_del_opt           ; err: cleared below if absent
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .drop_main_key
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.drop_main_key:
+    mov rdi, r12
+    call obj_decref
+.drop_main_mod:
+    mov qword [rbx + InterpState.globals], 0
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.main_mod]
+    test rdi, rdi
+    jz .stage1_gc
+    call obj_decref
+.stage1_gc:
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    call brc_drain_thread
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Stage 2: clear sys.modules, builtin_cache, sys, builtins, and collect.
+    extern dict_clear_all
+    mov rdi, [rbx + InterpState.sys_modules]
+    test rdi, rdi
+    jz .no_mods_clear
+    call dict_clear_all
+.no_mods_clear:
+    mov rdi, [rbx + InterpState.builtin_cache]
+    test rdi, rdi
+    jz .no_bcache_clear
+    call dict_clear_all
+.no_bcache_clear:
+    mov rdi, [rbx + InterpState.sys_module]
+    test rdi, rdi
+    jz .no_sys_clear
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    test rdi, rdi
+    jz .no_sys_clear
+    call dict_clear_all
+.no_sys_clear:
+    mov rdi, [rbx + InterpState.builtins]
+    test rdi, rdi
+    jz .no_bi_clear
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    test rdi, rdi
+    jz .no_bi_clear
+    call dict_clear_all
+.no_bi_clear:
+
+    ; Drop owned InterpState references.
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.builtins]
+    test rdi, rdi
+    jz .drop_sys
+    call obj_decref
+.drop_sys:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.sys_module]
+    test rdi, rdi
+    jz .drop_bcache
+    call obj_decref
+.drop_bcache:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.builtin_cache]
+    test rdi, rdi
+    jz .drop_mods
+    call obj_decref
+.drop_mods:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.sys_modules]
+    test rdi, rdi
+    jz .drop_audit
+    call obj_decref
+    mov edi, 2
+    call gc_collect_gen
+
+.drop_audit:
+    ; Release per-interpreter os.register_at_fork hook lists.
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.atfork_before]
+    test rdi, rdi
+    jz .drop_af_p
+    call obj_decref
+.drop_af_p:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.atfork_parent]
+    test rdi, rdi
+    jz .drop_af_c
+    call obj_decref
+.drop_af_c:
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.atfork_child]
+    test rdi, rdi
+    jz .drop_subclasses
+    call obj_decref
+.drop_subclasses:
+    extern subclass_clear_interp
+    call subclass_clear_interp
+    extern pk_clear_interp
+    call pk_clear_interp
+    ; Release per-interpreter cached Python callables/objects.
+%macro SUBINTERP_DROP_FIELD 1
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.%1]
+    XDECREF_V rdi, rcx
+%endmacro
+    SUBINTERP_DROP_FIELD codec_encode
+    SUBINTERP_DROP_FIELD codec_decode
+    SUBINTERP_DROP_FIELD codec_surr
+    SUBINTERP_DROP_FIELD codec_devval
+    SUBINTERP_DROP_FIELD tm_strptime
+    SUBINTERP_DROP_FIELD et_comment_fac
+    SUBINTERP_DROP_FIELD et_pi_fac
+    SUBINTERP_DROP_FIELD wm_last_filters
+    mov qword [rbx + InterpState.union_type_alias], 0
+
+    mov r12, [rbx + InterpState.audit_hooks]
+    test r12, r12
+    jz .drop_intern
+    mov rcx, [rbx + InterpState.audit_count]
+    mov qword [rbx + InterpState.audit_hooks], 0
+    mov qword [rbx + InterpState.audit_cap], 0
+    mov qword [rbx + InterpState.audit_count], 0
+    push rcx
+    sub rsp, 8
+.audit_loop:
+    mov rcx, [rsp + 8]
+    test rcx, rcx
+    jz .audit_free
+    dec rcx
+    mov [rsp + 8], rcx
+    mov rdi, [r12 + rcx*8]
+    DECREF_V rdi, rax
+    jmp .audit_loop
+.audit_free:
+    add rsp, 16
+    mov rdi, r12
+    extern ap_free
+    call ap_free
+
+.drop_intern:
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    call brc_drain_thread
+
+    mov r12, [rbx + InterpState.intern_slots]
+    test r12, r12
+    jz .done
+    mov rcx, [rbx + InterpState.intern_cap]
+    mov qword [rbx + InterpState.intern_slots], 0
+    mov qword [rbx + InterpState.intern_cap], 0
+    mov qword [rbx + InterpState.intern_used], 0
+    push rcx
+    sub rsp, 8
+.intern_loop:
+    mov rcx, [rsp + 8]
+    test rcx, rcx
+    jz .intern_free
+    dec rcx
+    mov [rsp + 8], rcx
+    mov rdi, [r12 + rcx*8]
+    test rdi, rdi
+    jz .intern_loop
+    call obj_decref
+    jmp .intern_loop
+.intern_free:
+    add rsp, 16
+    mov rdi, r12
+    call ap_free
+
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC subinterp_clear_state
 
 ;; ============================================================================
 ;; sys_path_add_script_dir(rdi = const char *pyc_path) -> void
@@ -2495,9 +3105,6 @@ sm_slash:        db "/", 0
 sm_dot:          db ".", 0
 
 section .bss
-global sys_modules_dict
-sys_modules_dict: resq 1
-
 global sys_path_list
 sys_path_list: resq 1
 
@@ -2506,6 +3113,9 @@ sys_module_obj: resq 1
 
 global sys_stdout_obj
 sys_stdout_obj: resq 1
+
+startup_sys_dict:      resq 1
+startup_builtins_dict: resq 1
 
 ; PEP 525's two hooks, per interpreter.  An event loop installs them so that it
 ; learns about every async generator started under it and can close the ones

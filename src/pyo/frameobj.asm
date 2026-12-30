@@ -1210,8 +1210,7 @@ DEF_FUNC frameobj_from_code, FFC_FRAME
     mov [rcx + PyFrameObject.f_globals], rax
     INCREF rax
     mov [rcx + PyFrameObject.f_locals], rax
-    extern builtins_dict_global
-    mov rax, [rel builtins_dict_global]
+    INTERP_GET_BUILTINS_DICT rax
     test rax, rax
     jnz .ffc_have_builtins
     LOAD_NONE rax

@@ -2,6 +2,7 @@
 ; Parses argv, loads .pyc, creates frame, runs bytecode
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "compiler.inc"
 %include "errno.inc"
@@ -32,7 +33,6 @@ extern fatal_error
 extern obj_decref
 extern str_from_cstr_heap
 extern module_new
-extern sys_modules_dict
 extern sys_module_obj
 extern sys_write
 extern stat
@@ -65,6 +65,9 @@ DEF_FUNC main, 8
     mov r15, rsi
     lea rdi, [rel main_tstate]
     call tstate_install
+    extern interp_new
+    call interp_new            ; the main interpreter; id 1
+    mov [gs:ThreadState.interp], rax
     extern rt_init
     call rt_init               ; this thread is the main one, and holds the GIL
     ; Match CPython Py_PreInitialize: initialize LC_CTYPE from the environment
@@ -772,13 +775,12 @@ DEF_FUNC main, 8
 
     ; Set __builtins__ in globals to the builtins module (CPython __main__ contract)
     extern builtins_dict_global
-    extern builtins_module_obj
-    lea rdi, [rel __builtins__cstr]
+        lea rdi, [rel __builtins__cstr]
     call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    mov rdx, [rel builtins_module_obj]
+    INTERP_GET rdx, builtins
     call dict_set_str
     pop rdi
     call obj_decref
@@ -795,7 +797,7 @@ DEF_FUNC main, 8
     call module_new
     push rax                    ; save module object
     ; Register in sys.modules
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     mov rsi, [rsp + 8]         ; key = "__main__" str
     mov rdx, rax               ; value = module object
     call dict_set_str
@@ -932,12 +934,14 @@ DEF_FUNC main, 8
     mov rdi, rax
 .path0_have:
     call sys_path_add_script_dir
+    extern sys_snapshot_startup
+    call sys_snapshot_startup
 
     ; Emit PEP 578 cpython.run_file / cpython.run_stdin / cpython.run_command
     ; (run_module is emitted in _runmodule.py, run_startup/interactivehook/
     ; interactive run_stdin in _repl.py).
-    extern audit_hook_count
-    cmp qword [rel audit_hook_count], 0
+        INTERP_GET rax, audit_count
+    test rax, rax
     je .run_audit_done
     mov rax, [rel cmd_source]
     test rax, rax
@@ -1350,7 +1354,7 @@ DEF_FUNC main, 8
     ; sre_match_groupdict_method and is fixed; this order is kept because
     ; dropping the users before the object they borrow from is right anyway,
     ; and it stops the next such bug from being a crash at teardown.
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     call obj_decref
 
     test r14, r14
@@ -1669,6 +1673,11 @@ DEF_FUNC_LOCAL main_record_xw
     jnz .int_max_bad
     extern sys_int_max_str_digits
     mov [rel sys_int_max_str_digits], rax
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .int_max_set_flag
+    mov [rcx + InterpState.int_max_str_digits], rax
+.int_max_set_flag:
     mov byte [rel main_int_max_set], 1
     jmp .done
 .int_max_bad:
@@ -2264,6 +2273,11 @@ DEF_FUNC_LOCAL main_env_flags
     test rdx, rdx
     jnz .mef_intmax_bad
     mov [rel sys_int_max_str_digits], rax
+    mov rcx, [gs:ThreadState.interp]
+    test rcx, rcx
+    jz .mef_intmax_flag
+    mov [rcx + InterpState.int_max_str_digits], rax
+.mef_intmax_flag:
     mov byte [rel main_int_max_set], 1
     jmp .mef_out
 .mef_intmax_bad:

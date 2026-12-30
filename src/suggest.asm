@@ -26,6 +26,7 @@
 
 %include "object.inc"
 %include "macros.inc"
+%include "interpstate.inc"
 %include "value.inc"
 
 extern ap_free
@@ -47,7 +48,6 @@ extern stdlib_module_names_table
 extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
-extern sys_modules_dict
 extern tb_drop_pending
 extern tb_write_cstr
 extern tb_write_str
@@ -220,7 +220,7 @@ DEF_FUNC_LOCAL sg_import, SIM_FRAME
     call sg_is_str
     test eax, eax
     jz .sim_out
-    mov rdi, [rel sys_modules_dict]
+    INTERP_GET rdi, sys_modules
     test rdi, rdi
     jz .sim_out
     mov rsi, [rbp - SIM_MOD]

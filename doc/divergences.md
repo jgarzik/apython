@@ -5,10 +5,10 @@ what it costs. Each entry describes the tree as it is.
 
 ## Scope boundaries
 
-The C API and subinterpreters are outside the mission (a standalone Python 3.12
-runtime for Linux x86-64), and the rest of this list is what cannot hold of
-another implementation. `tests/conformance_scope.txt` lists the excluded tests,
-each with its reason.
+The C API is outside the mission (a standalone Python 3.12 runtime for Linux
+x86-64), and the rest of this list is what cannot hold of another
+implementation. `tests/conformance_scope.txt` lists the excluded tests, each
+with its reason.
 
 - **The C API and native extension ABI.** No `Python.h`, no loading of `.so`
   extension modules, no embedding API. `_testcapi` and `_testinternalcapi`
@@ -20,9 +20,6 @@ each with its reason.
 - **Exact layout.** Tests that state the size in bytes of a CPython struct, the
   offset of an instruction (`test_dis`, `test_peepholer`), or which inline
   cache an instruction has taken.
-- **Subinterpreters.** No multiple isolated interpreter states or
-  cross-interpreter channels within one process (`test_interpreters`,
-  `test__xxsubinterpreters`, `test__xxinterpchannels`).
 
 ## Object layout and introspection
 
