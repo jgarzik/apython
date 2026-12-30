@@ -1820,21 +1820,39 @@ END_FUNC xxch_channel_id
 ;; ChannelID type methods
 ;; ============================================================================
 
-;; cid_dealloc(rdi = ChannelID*) -> void
+;; ============================================================================
+;; xxch_ref_incref(rdi = cid) -> void
+;; Increment CREF_OBJCOUNT for cid (e.g. while a ChannelID is held in an XID).
+;; ============================================================================
+global xxch_ref_incref
+DEF_FUNC xxch_ref_incref, 8     ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    RT_LOCK_GATED xxch_lock
+    mov rdi, rbx
+    xor esi, esi
+    call xxch_ref_find_locked
+    test rax, rax
+    jz .unlock
+    inc qword [rax + CREF_OBJCOUNT]
+.unlock:
+    RT_UNLOCK_GATED xxch_lock
+    pop rbx
+    leave
+    ret
+END_FUNC xxch_ref_incref
+
+;; ============================================================================
+;; xxch_ref_decref(rdi = cid) -> void
+;; Decrement CREF_OBJCOUNT for cid; destroy channel when objcount reaches 0.
+;; ============================================================================
 CIDD_PREV  equ 8
 CIDD_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL cid_dealloc, CIDD_FRAME
+global xxch_ref_decref
+DEF_FUNC xxch_ref_decref, CIDD_FRAME
     push rbx
     push r12
-    mov rbx, [rdi + CID_ID]
-    mov r12, rdi
-
-    mov rdi, r12
-    call gc_untrack
-    mov rdi, r12
-    call gc_dealloc
-
-    ; Drop one ChannelID reference on ChannelRef; destroy if objcount reaches 0.
+    mov rbx, rdi
     xor r12d, r12d
     RT_LOCK_GATED xxch_lock
     mov rdi, rbx
@@ -1865,6 +1883,26 @@ DEF_FUNC_LOCAL cid_dealloc, CIDD_FRAME
     mov rdi, r12
     call xxch_chan_free
 .done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xxch_ref_decref
+
+;; cid_dealloc(rdi = ChannelID*) -> void
+DEF_FUNC_LOCAL cid_dealloc, 16  ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    mov rbx, [rdi + CID_ID]
+    mov r12, rdi
+
+    mov rdi, r12
+    call gc_untrack
+    mov rdi, r12
+    call gc_dealloc
+
+    mov rdi, rbx
+    call xxch_ref_decref
     pop r12
     pop rbx
     leave

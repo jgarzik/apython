@@ -358,12 +358,21 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     ; pre-hashed, which is what dict_lookup's fast path wants.
     mov rax, [rbp - SIB_HASH]
     mov [rbx + PyStrObject.ob_hash], rax
-    ; Interned strings never leave si_slots for the life of the process.
-    ; Marking them immortal eliminates all cross-thread refcount contention
-    ; on identifiers, attribute names, dict keys, and [A-Za-z0-9_] literals.
+    ; Interned strings in main never leave si_slots for the life of the process.
+    ; Marking main's interned strings immortal eliminates cross-thread refcount
+    ; contention on identifiers, attribute names, dict keys, and [A-Za-z0-9_]
+    ; literals.  Subinterpreters keep normal refcounts (1 for si_slots + 1 for
+    ; the caller) so subinterp_clear_state reclaims them on destroy.
+    INTERP_GET rax, id
+    test rax, rax
+    jnz .sib_subinterp_ref
     mov dword [rbx + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rbx + PyObject.ob_ref_shared], 0
     mov dword [rbx + PyObject.ob_tid], REF_TID_IMMORTAL
+    jmp .sib_place
+.sib_subinterp_ref:
+    INCREF rbx
+.sib_place:
     mov rdi, rbx
     mov rsi, [rbp - SIB_HASH]
     call si_place

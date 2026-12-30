@@ -100,6 +100,8 @@ extern str_type
 extern bytes_type
 extern xxch_channelid_type
 extern xxch_cid_make
+extern xxch_ref_incref
+extern xxch_ref_decref
 
 XX_TSTATE_ALLOC equ (ThreadState_size + 63) & ~63
 XX_SIG_SETMASK  equ 2
@@ -664,6 +666,13 @@ DEF_FUNC_LOCAL xx_create, XXC_FRAME
     mov rdi, [rbx + InterpState.id]
     mov esi, [rbx + InterpState.flags]
     call xx_id_make
+    test rax, rax
+    jz .fail
+    mov r12, rax
+    RT_LOCK_GATED xx_list_lock
+    mov dword [rbx + InterpState.requires_idref], 1
+    RT_UNLOCK_GATED xx_list_lock
+    mov rax, r12
     pop r12
     pop rbx
     leave
@@ -1168,6 +1177,8 @@ DEF_FUNC xid_free, 8            ; + 1 push = 16, 16-aligned
     test rbx, rbx
     jz .done
     mov rax, [rbx + XID_KIND]
+    cmp rax, XID_CHANNELID
+    je .free_cid
     cmp rax, XID_BYTES
     je .free_buf
     cmp rax, XID_STR
@@ -1177,6 +1188,10 @@ DEF_FUNC xid_free, 8            ; + 1 push = 16, 16-aligned
     test rdi, rdi
     jz .free_hdr
     call ap_free
+    jmp .free_hdr
+.free_cid:
+    mov rdi, [rbx + XID_VAL]
+    call xxch_ref_decref
 .free_hdr:
     mov rdi, rbx
     call ap_free
@@ -1297,11 +1312,15 @@ DEF_FUNC xid_encode, 16         ; + 2 pushes = 32, 16-aligned
     call ap_malloc
     test rax, rax
     jz .oom
-    mov qword [rax + XID_KIND], XID_CHANNELID
+    mov r12, rax
+    mov qword [r12 + XID_KIND], XID_CHANNELID
     mov rcx, [rbx + CID_ID_OFF]
-    mov [rax + XID_VAL], rcx
+    mov [r12 + XID_VAL], rcx
     mov rcx, [rbx + CID_END_OFF]
-    mov [rax + XID_LEN], rcx
+    mov [r12 + XID_LEN], rcx
+    mov rdi, [r12 + XID_VAL]
+    call xxch_ref_incref
+    mov rax, r12
     jmp .done
 
 .ret_r12:
@@ -2102,13 +2121,27 @@ END_FUNC xx_is_isolated
 ;; ============================================================================
 ;; xx_id_make(rdi = id, rsi = isolated flag) -> rax = InterpreterID Value
 ;; ============================================================================
-XXI_ID equ 8
-XXI_FLAG equ 16
-DEF_FUNC xx_id_make, 24
+XXI_ID    equ 8
+XXI_FLAG  equ 16
+XXI_HASR  equ 24
+DEF_FUNC xx_id_make, 24         ; + 1 push = 32, 16-aligned
     push rbx
     mov [rbp - XXI_ID], rdi
     mov [rbp - XXI_FLAG], rsi
-    mov edi, 40
+    mov qword [rbp - XXI_HASR], 0
+    test rdi, rdi
+    jz .alloc
+    RT_LOCK_GATED xx_list_lock
+    mov rdi, [rbp - XXI_ID]
+    call xx_find_locked
+    test rax, rax
+    jz .unlock
+    inc qword [rax + InterpState.id_refcount]
+    mov qword [rbp - XXI_HASR], 1
+.unlock:
+    RT_UNLOCK_GATED xx_list_lock
+.alloc:
+    mov edi, 48
     lea rsi, [rel xx_interpid_type]
     call gc_alloc
     test rax, rax
@@ -2118,6 +2151,8 @@ DEF_FUNC xx_id_make, 24
     mov [rbx + 24], rax
     mov rax, [rbp - XXI_FLAG]
     mov [rbx + 32], rax
+    mov rax, [rbp - XXI_HASR]
+    mov [rbx + 40], rax
     mov rdi, rbx
     call gc_track
     mov rax, rbx
@@ -2125,6 +2160,17 @@ DEF_FUNC xx_id_make, 24
     leave
     ret
 .fail:
+    cmp qword [rbp - XXI_HASR], 0
+    je .ret0
+    RT_LOCK_GATED xx_list_lock
+    mov rdi, [rbp - XXI_ID]
+    call xx_find_locked
+    test rax, rax
+    jz .fail_unlock
+    dec qword [rax + InterpState.id_refcount]
+.fail_unlock:
+    RT_UNLOCK_GATED xx_list_lock
+.ret0:
     xor eax, eax
     pop rbx
     leave
@@ -2224,12 +2270,59 @@ DEF_FUNC_LOCAL xx_wrap_run_failed, XXW_FRAME
 END_FUNC xx_wrap_run_failed
 
 ;; interpid_dealloc(rdi = InterpreterID) -> nothing
-DEF_FUNC_LOCAL interpid_dealloc, 8
+DEF_FUNC_LOCAL interpid_dealloc, 24 ; + 3 pushes = 48, 16-aligned
     push rbx
-    mov rbx, rdi
+    push r12
+    push r13
+    mov r13, rdi                ; self
+    mov rbx, [rdi + 24]         ; interp id
+    mov r12, [rdi + 40]         ; has_idref
+
+    mov rdi, r13
     call gc_untrack
-    mov rdi, rbx
+    mov rdi, r13
     call gc_dealloc
+
+    test r12, r12
+    jz .done
+    cmp qword [rel rt_finalizing], 0
+    jne .done
+
+    ; Decrement InterpState.id_refcount; auto-destroy if last ID for a
+    ; created interpreter (requires_idref != 0) when idle and not current.
+    xor r13d, r13d              ; InterpState* to destroy after unlock (or 0)
+    RT_LOCK_GATED xx_list_lock
+    mov rdi, rbx
+    call xx_find_locked
+    test rax, rax
+    jz .unlock
+    cmp qword [rax + InterpState.id_refcount], 0
+    je .unlock
+    dec qword [rax + InterpState.id_refcount]
+    jnz .unlock
+    cmp dword [rax + InterpState.requires_idref], 0
+    je .unlock
+    cmp dword [rax + InterpState.running], 0
+    jne .unlock
+    cmp qword [rax + InterpState.thread_count], 0
+    jne .unlock
+    cmp rax, [gs:ThreadState.interp]
+    je .unlock
+    mov r13, rax
+    mov rdi, rax
+    call xx_remove_locked
+.unlock:
+    RT_UNLOCK_GATED xx_list_lock
+
+    test r13, r13
+    jz .done
+    mov rdi, r13
+    call xx_stop_and_join
+    mov rdi, rbx
+    call xxch_drop_interpreter
+.done:
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -2558,7 +2651,7 @@ xx_interpid_type:
     dq 0
     dq type_type
     dq xx_tp_interpid
-    dq 40
+    dq 48
     dq interpid_dealloc
     dq interpid_repr
     dq interpid_str

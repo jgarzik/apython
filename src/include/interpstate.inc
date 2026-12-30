@@ -57,6 +57,9 @@ struc InterpState
     .thread_running: resd 1 ; 1 while worker pthread exists and is unjoined
     .pad_tail:      resd 1
     .thread_count:  resq 1  ; live _thread.start_new_thread workers in this interp
+    .id_refcount:   resq 1  ; live InterpreterID objects referencing this interp
+    .requires_idref: resd 1 ; 1: destroy when id_refcount drops to 0
+    .pad_idref:     resd 1
     .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 

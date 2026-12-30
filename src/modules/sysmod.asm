@@ -2444,16 +2444,56 @@ DEF_FUNC subinterp_clear_state
     test rbx, rbx
     jz .done
 
-    ; Break module/dict reference cycles first.
+    ; Collect cyclic garbage while __main__ and imported modules are still
+    ; intact, then again after clearing __main__ (while os/sys remain live for
+    ; __del__ finalizers), matching CPython's interp_finalize_modules stages.
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    extern brc_drain_thread
+    call brc_drain_thread
+    extern gc_collect_gen
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Stage 1: remove "__main__" from sys.modules and drop main_mod WITHOUT
+    ; wiping __main__.__dict__ first, then run full GC so cyclic objects'
+    ; __del__ finalizers still see module globals (like `os`) before GC clears
+    ; the cycle (mirrors interp_finalize_modules in src/shutdown.asm).
+    mov rdi, [rbx + InterpState.sys_modules]
+    test rdi, rdi
+    jz .drop_main_mod
+    CSTRING rdi, "__main__"
+    call str_intern_cstr
+    mov r12, rax
+    mov rdi, [rbx + InterpState.sys_modules]
+    mov rsi, r12
+    extern dict_del_opt
+    call dict_del_opt           ; err: cleared below if absent
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .drop_main_key
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.drop_main_key:
+    mov rdi, r12
+    call obj_decref
+.drop_main_mod:
+    mov qword [rbx + InterpState.globals], 0
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.main_mod]
+    test rdi, rdi
+    jz .stage1_gc
+    call obj_decref
+.stage1_gc:
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    call brc_drain_thread
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Stage 2: clear sys.modules, builtin_cache, sys, builtins, and collect.
     extern dict_clear_all
-    mov rdi, [rbx + InterpState.main_mod]
-    test rdi, rdi
-    jz .no_main_clear
-    mov rdi, [rdi + PyModuleObject.mod_dict]
-    test rdi, rdi
-    jz .no_main_clear
-    call dict_clear_all
-.no_main_clear:
     mov rdi, [rbx + InterpState.sys_modules]
     test rdi, rdi
     jz .no_mods_clear
@@ -2482,13 +2522,6 @@ DEF_FUNC subinterp_clear_state
 .no_bi_clear:
 
     ; Drop owned InterpState references.
-    mov qword [rbx + InterpState.globals], 0
-    xor rdi, rdi
-    xchg rdi, [rbx + InterpState.main_mod]
-    test rdi, rdi
-    jz .drop_bi
-    call obj_decref
-.drop_bi:
     xor rdi, rdi
     xchg rdi, [rbx + InterpState.builtins]
     test rdi, rdi
@@ -2512,6 +2545,8 @@ DEF_FUNC subinterp_clear_state
     test rdi, rdi
     jz .drop_audit
     call obj_decref
+    mov edi, 2
+    call gc_collect_gen
 
 .drop_audit:
     mov r12, [rbx + InterpState.audit_hooks]
@@ -2539,10 +2574,8 @@ DEF_FUNC subinterp_clear_state
     call ap_free
 
 .drop_intern:
-    extern ic_qsbr_flush
     call ic_qsbr_flush
     mov rdi, [gs:ThreadState.ts_self]
-    extern brc_drain_thread
     call brc_drain_thread
 
     mov r12, [rbx + InterpState.intern_slots]
