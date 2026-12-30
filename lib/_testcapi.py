@@ -65,6 +65,16 @@ def run_in_subinterp_with_config(code, **config):
         "run_in_subinterp")
 
 
+def get_crossinterp_data(obj):
+    import _impcore
+    return _impcore._get_crossinterp_data(obj)
+
+
+def restore_crossinterp_data(xid):
+    import _impcore
+    return _impcore._restore_crossinterp_data(xid)
+
+
 # ---------------------------------------------------------------------------
 # The C integer limits.
 #

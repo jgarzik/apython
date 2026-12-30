@@ -43,13 +43,17 @@ extern compile_source
 extern obj_decref
 extern obj_incref
 extern str_from_cstr_heap
+extern str_new_heap
+extern bytes_copy_data
 extern val_from_i64
+extern int_fits_i64
+extern int_to_i64
 extern clinic_bind
 extern obj_is_true
-extern dict_set
 extern type_stamp_methods
 extern str_concat
 extern exc_RuntimeError_type
+extern exc_OverflowError_type
 extern exc_from_cstr
 extern obj_str
 extern type_from_parts
@@ -73,15 +77,17 @@ extern gc_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern ap_strlen
 extern ap_memcpy
 extern ap_memmove
+extern ap_memset
 extern ap_free
 extern math_to_double
 extern obj_hash
 extern float_type
 extern instance_setattr
 extern type_type
+extern int_type
+extern dict_type
 extern int_base_str
 extern dict_set_str
 extern str_intern_cstr
@@ -92,10 +98,36 @@ extern bool_true
 extern bool_false
 extern str_type
 extern bytes_type
-extern tuple_type
+extern xxch_channelid_type
+extern xxch_cid_make
 
 XX_TSTATE_ALLOC equ (ThreadState_size + 63) & ~63
 XX_SIG_SETMASK  equ 2
+
+; Cross-interpreter data (XID) kinds and layouts.
+XID_NONE      equ 0
+XID_INT64     equ 1
+XID_BYTES     equ 2
+XID_STR       equ 3
+XID_CHANNELID equ 4
+
+XID_KIND      equ 0
+XID_VAL       equ 8
+XID_LEN       equ 16
+XID_SIZE      equ 24
+
+; Boxed Python wrapper around an owned CrossInterpData* (for _testcapi).
+XBOX_PTR      equ 24
+XBOX_SIZE     equ 32
+
+; Encoded shared-dict entry (24 bytes each) following an 8-byte count header.
+SE_KBUF       equ 0
+SE_KLEN       equ 8
+SE_XID        equ 16
+SE_SIZE       equ 24
+
+CID_ID_OFF    equ 24
+CID_END_OFF   equ 32
 
 section .bss
 alignb 64
@@ -378,14 +410,12 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     test r13, r13
     jz .job_compile_err
 
-    ; Apply shared entries into persistent __main__.__dict__ (InterpState.globals).
+    ; Apply encoded shared entries into persistent __main__.__dict__ and free.
     test r14, r14
     jz .no_shared
     mov rdi, r14
     mov rsi, [rbx + InterpState.globals]
-    call xx_apply_shared
-    mov rdi, r14
-    call obj_decref
+    call xx_shared_apply_and_free
     cmp qword [gs:ThreadState.current_exception], 0
     jne .job_shared_err
 .no_shared:
@@ -416,7 +446,7 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     test r14, r14
     jz .job_finish
     mov rdi, r14
-    call obj_decref
+    call xx_shared_free
 
 .job_finish:
     mov rax, [gs:ThreadState.current_exception]
@@ -668,16 +698,16 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     IS_OBJ_TYPE rdi, str_type
     jne .bad_script
 
-    ; Validate shared is None or dict (refined with XID validation in Phase 3).
+    ; Validate and XID-encode shared dict BEFORE claiming running=1.
+    mov qword [rbp - XXR_SHARED], 0
     mov rdi, [rbp - XXR_ARGS + 16]
     test rdi, rdi
-    jz .shared_none
+    jz .shared_checked
     IS_NONE rdi
-    je .shared_none
-    mov [rbp - XXR_SHARED], rdi
-    jmp .shared_checked
-.shared_none:
-    mov qword [rbp - XXR_SHARED], 0
+    je .shared_checked
+    call xx_shared_encode
+    ERR_PENDING .fail
+    mov [rbp - XXR_SHARED], rax
 .shared_checked:
 
     ; Look up interpreter and atomically claim running=1 under xx_list_lock.
@@ -696,15 +726,10 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     mov dword [rbx + InterpState.running], 1
     RT_UNLOCK_GATED xx_list_lock
 
-    ; Take owned references for the worker thread.
+    ; Take owned reference to script for the worker thread (job_shared is already owned).
     mov rdi, [rbp - XXR_ARGS + 8]
     call obj_incref
     mov [rbp - XXR_JOB], rdi
-    mov rdi, [rbp - XXR_SHARED]
-    test rdi, rdi
-    jz .dispatch
-    call obj_incref
-.dispatch:
     call rt_detach
     lea rdi, [rbx + InterpState.join_lock]
     call pthread_mutex_lock wrt ..plt
@@ -765,12 +790,22 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     jmp .fail
 .not_found_unlock:
     RT_UNLOCK_GATED xx_list_lock
+    mov rdi, [rbp - XXR_SHARED]
+    test rdi, rdi
+    jz .nf_exc
+    call xx_shared_free
+.nf_exc:
     lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
     jmp .fail
 .already_running_unlock:
     RT_UNLOCK_GATED xx_list_lock
+    mov rdi, [rbp - XXR_SHARED]
+    test rdi, rdi
+    jz .ar_exc
+    call xx_shared_free
+.ar_exc:
     lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_running]
     call set_exception
@@ -851,11 +886,16 @@ END_FUNC xx_shutdown_all
 ;; _xxsubinterpreters.destroy(id) -> None
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL xx_destroy, 8    ; + 1 push = 16, 16-aligned
+XXD_ID    equ 8
+XXD_FRAME equ 16                ; + 1 push = 24 -> pad to 24 (+ 1 = 32)
+DEF_FUNC_LOCAL xx_destroy, 24   ; + 1 push = 32, 16-aligned
     push rbx
-    cmp rsi, 1
-    jne .nargs
-    mov rdi, [rdi]
+    mov qword [rbp - XXD_ID], 0
+    lea rdx, [rel xxd_spec]
+    lea rcx, [rbp - XXD_ID]
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - XXD_ID]
     call obj_as_index           ; err: checked by js .oai_err
     test rax, rax
     js .oai_err
@@ -915,11 +955,6 @@ DEF_FUNC_LOCAL xx_destroy, 8    ; + 1 push = 16, 16-aligned
     lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_busy_del]
     call set_exception
-    jmp .fail
-.nargs:
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel xx_e_nargs]
-    call set_exception
 .fail:
     RET_NULL
     pop rbx
@@ -927,15 +962,12 @@ DEF_FUNC_LOCAL xx_destroy, 8    ; + 1 push = 16, 16-aligned
     ret
 END_FUNC xx_destroy
 
-;; _xxsubinterpreters.is_shareable(rdi = obj) -> bool
-DEF_FUNC_BARE_LOCAL xx_is_shareable_w
-    mov rdi, [rdi]
-    jmp xx_is_shareable
-END_FUNC xx_is_shareable_w
-
-;; xx_is_shareable(rdi = obj) -> rax = owned bool
-DEF_FUNC xx_is_shareable
-    ; shareable: None, int, str, bytes (refined in Phase 3)
+;; ============================================================================
+;; xid_is_shareable(rdi = Value) -> eax = 1 if shareable across interpreters
+;; Exact CPython 3.12 shareable set: None, int (not bool/subclass), str, bytes,
+;; and ChannelID.
+;; ============================================================================
+DEF_FUNC_LOCAL xid_is_shareable
     IS_NONE rdi
     je .yes
     V_IS_INT rdi, rax
@@ -943,36 +975,707 @@ DEF_FUNC xx_is_shareable
     V_TEST_PTR rdi, rax
     ja .no
     mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, int_type
+    je .yes
     IS_TYPE rax, str_type
     je .yes
     IS_TYPE rax, bytes_type
     je .yes
-    IS_TYPE rax, tuple_type
-    jne .no
-    ; tuple: every item shareable (recursive, no cycles possible)
-    mov rcx, [rdi + PyTupleObject.ob_size]
-    xor edx, edx
-.tup_loop:
-    cmp rdx, rcx
-    jae .yes
-    mov rdi, [rdi + PyTupleObject.ob_item + rdx*8]
-    push rcx
-    push rdx
-    call xx_is_shareable
-    pop rdx
-    pop rcx
-    test eax, eax
-    jz .no
-    inc rdx
-    jmp .tup_loop
-.yes:
-    lea rax, [rel bool_true]
-    INCREF rax
+    IS_TYPE rax, xxch_channelid_type
+    je .yes
+.no:
+    xor eax, eax
     leave
     ret
-.no:
-    lea rax, [rel bool_false]
-    INCREF rax
+.yes:
+    mov eax, 1
+    leave
+    ret
+END_FUNC xid_is_shareable
+
+;; ============================================================================
+;; xid_free(rdi = CrossInterpData*) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL xid_free, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    test rbx, rbx
+    jz .done
+    mov rax, [rbx + XID_KIND]
+    cmp rax, XID_BYTES
+    je .free_buf
+    cmp rax, XID_STR
+    jne .free_hdr
+.free_buf:
+    mov rdi, [rbx + XID_VAL]
+    test rdi, rdi
+    jz .free_hdr
+    call ap_free
+.free_hdr:
+    mov rdi, rbx
+    call ap_free
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC xid_free
+
+;; ============================================================================
+;; xid_encode(rdi = Value) -> rax = owned CrossInterpData*, or 0 on error
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL xid_encode, 16   ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    mov rbx, rdi                ; rbx = input Value
+
+    IS_NONE rbx
+    je .enc_none
+    V_IS_INT rbx, rax
+    jae .enc_imm_int
+    V_TEST_PTR rbx, rax
+    ja .not_shareable
+
+    mov rax, [rbx + PyObject.ob_type]
+    IS_TYPE rax, int_type
+    je .enc_heap_int
+    IS_TYPE rax, bytes_type
+    je .enc_bytes
+    IS_TYPE rax, str_type
+    je .enc_str
+    IS_TYPE rax, xxch_channelid_type
+    je .enc_cid
+    jmp .not_shareable
+
+.enc_none:
+    mov edi, XID_SIZE
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov qword [rax + XID_KIND], XID_NONE
+    mov qword [rax + XID_VAL], 0
+    mov qword [rax + XID_LEN], 0
+    jmp .done
+
+.enc_imm_int:
+    mov r12, rbx
+    V_TO_I64 r12
+    jmp .store_i64
+
+.enc_heap_int:
+    mov rdi, rbx
+    call int_fits_i64
+    test eax, eax
+    jz .overflow
+    mov rdi, rbx
+    call int_to_i64
+    mov r12, rax
+.store_i64:
+    mov edi, XID_SIZE
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov qword [rax + XID_KIND], XID_INT64
+    mov [rax + XID_VAL], r12
+    mov qword [rax + XID_LEN], 0
+    jmp .done
+
+.enc_bytes:
+    mov edi, XID_SIZE
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov r12, rax
+    mov qword [r12 + XID_KIND], XID_BYTES
+    mov rax, [rbx + PyBytesObject.ob_size]
+    mov [r12 + XID_LEN], rax
+    mov qword [r12 + XID_VAL], 0
+    test rax, rax
+    jz .ret_r12
+    mov rdi, rax
+    call ap_malloc
+    test rax, rax
+    jz .oom_free_r12
+    mov [r12 + XID_VAL], rax
+    mov rdi, rax
+    lea rsi, [rbx + PyBytesObject.data]
+    mov rdx, [r12 + XID_LEN]
+    call ap_memcpy
+    jmp .ret_r12
+
+.enc_str:
+    mov edi, XID_SIZE
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov r12, rax
+    mov qword [r12 + XID_KIND], XID_STR
+    mov rax, [rbx + PyStrObject.ob_size]
+    mov [r12 + XID_LEN], rax
+    mov qword [r12 + XID_VAL], 0
+    test rax, rax
+    jz .ret_r12
+    mov rdi, rax
+    call ap_malloc
+    test rax, rax
+    jz .oom_free_r12
+    mov [r12 + XID_VAL], rax
+    mov rdi, rax
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, [r12 + XID_LEN]
+    call ap_memcpy
+    jmp .ret_r12
+
+.enc_cid:
+    mov edi, XID_SIZE
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov qword [rax + XID_KIND], XID_CHANNELID
+    mov rcx, [rbx + CID_ID_OFF]
+    mov [rax + XID_VAL], rcx
+    mov rcx, [rbx + CID_END_OFF]
+    mov [rax + XID_LEN], rcx
+    jmp .done
+
+.ret_r12:
+    mov rax, r12
+    jmp .done
+
+.oom_free_r12:
+    mov rdi, r12
+    call ap_free
+.oom:
+    SET_EXC exc_RuntimeError_type, "out of memory encoding cross-interpreter data"
+    jmp .fail
+.overflow:
+    SET_EXC exc_OverflowError_type, "try sending as bytes"
+    jmp .fail
+.not_shareable:
+    SET_EXC exc_ValueError_type, "object does not support cross-interpreter data"
+.fail:
+    RET_NULL
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xid_encode
+
+;; ============================================================================
+;; xid_restore(rdi = CrossInterpData*) -> rax = owned Value, or 0 on error
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL xid_restore, 8   ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx + XID_KIND]
+    cmp rax, XID_NONE
+    je .r_none
+    cmp rax, XID_INT64
+    je .r_int64
+    cmp rax, XID_BYTES
+    je .r_bytes
+    cmp rax, XID_STR
+    je .r_str
+    cmp rax, XID_CHANNELID
+    je .r_cid
+    SET_EXC exc_RuntimeError_type, "corrupt cross-interpreter data"
+    RET_NULL
+    jmp .done
+.r_none:
+    RET_NONE
+    jmp .done
+.r_int64:
+    mov rdi, [rbx + XID_VAL]
+    call val_from_i64
+    jmp .done
+.r_bytes:
+    mov rdi, [rbx + XID_VAL]
+    mov rsi, [rbx + XID_LEN]
+    test rdi, rdi
+    jnz .r_bytes_go
+    lea rdi, [rel xx_empty_cstr]
+.r_bytes_go:
+    call bytes_copy_data
+    jmp .done
+.r_str:
+    mov rdi, [rbx + XID_VAL]
+    mov rsi, [rbx + XID_LEN]
+    test rdi, rdi
+    jnz .r_str_go
+    lea rdi, [rel xx_empty_cstr]
+.r_str_go:
+    call str_new_heap
+    jmp .done
+.r_cid:
+    mov rdi, [rbx + XID_VAL]
+    mov rsi, [rbx + XID_LEN]
+    call xxch_cid_make
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC xid_restore
+
+;; ============================================================================
+;; xid_box_dealloc(rdi = PyXidBox*) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL xid_box_dealloc, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + XBOX_PTR]
+    mov qword [rbx + XBOX_PTR], 0
+    test rdi, rdi
+    jz .free_box
+    call xid_free
+.free_box:
+    mov rdi, rbx
+    call gc_untrack
+    mov rdi, rbx
+    call gc_dealloc
+    pop rbx
+    leave
+    ret
+END_FUNC xid_box_dealloc
+
+;; ============================================================================
+;; xx_xid_get(rdi = args, rsi = nargs) -> rax = owned _CrossInterpData box
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC xx_xid_get, 8          ; + 1 push = 16, 16-aligned
+    push rbx
+    cmp rsi, 1
+    jne .nargs
+    mov rdi, [rdi]
+    call xid_encode
+    ERR_NULL .fail
+    mov rbx, rax
+    mov edi, XBOX_SIZE
+    lea rsi, [rel xx_xid_box_type]
+    call gc_alloc
+    test rax, rax
+    jz .oom
+    mov [rax + XBOX_PTR], rbx
+    mov rbx, rax
+    mov rdi, rbx
+    call gc_track
+    mov rax, rbx
+    jmp .done
+.oom:
+    mov rdi, rbx
+    call xid_free
+    SET_EXC exc_RuntimeError_type, "out of memory allocating cross-interpreter box"
+    jmp .fail
+.nargs:
+    SET_EXC exc_TypeError_type, "_get_crossinterp_data() takes exactly 1 argument"
+.fail:
+    RET_NULL
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC xx_xid_get
+
+;; ============================================================================
+;; xx_xid_restore(rdi = args, rsi = nargs) -> rax = owned Value
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC xx_xid_restore, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    cmp rsi, 1
+    jne .nargs
+    mov rbx, [rdi]
+    V_TEST_PTR rbx, rax
+    ja .bad_type
+    IS_OBJ_TYPE rbx, xx_xid_box_type
+    jne .bad_type
+    mov rdi, [rbx + XBOX_PTR]
+    test rdi, rdi
+    jz .bad_type
+    call xid_restore            ; err: returned directly to Python caller
+    jmp .done
+.bad_type:
+    SET_EXC exc_TypeError_type, "expected cross-interpreter data object"
+    jmp .fail
+.nargs:
+    SET_EXC exc_TypeError_type, "_restore_crossinterp_data() takes exactly 1 argument"
+.fail:
+    RET_NULL
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC xx_xid_restore
+
+;; ============================================================================
+;; xx_shared_free(rdi = SharedList*) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL xx_shared_free, 16 ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    mov rbx, rdi
+    test rbx, rbx
+    jz .done
+    mov r12, [rbx]              ; count
+.loop:
+    test r12, r12
+    jz .free_hdr
+    dec r12
+    imul rax, r12, SE_SIZE
+    lea rax, [rbx + 8 + rax]
+    mov rdi, [rax + SE_KBUF]
+    test rdi, rdi
+    jz .no_kbuf
+    push rax
+    sub rsp, 8
+    call ap_free
+    add rsp, 8
+    pop rax
+.no_kbuf:
+    mov rdi, [rax + SE_XID]
+    test rdi, rdi
+    jz .loop
+    call xid_free
+    jmp .loop
+.free_hdr:
+    mov rdi, rbx
+    call ap_free
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xx_shared_free
+
+;; ============================================================================
+;; xx_shared_encode(rdi = dict Value) -> rax = SharedList* (0 if empty or error)
+;; Fails: 0?
+;; Validates shared is a dict of str->shareable, snapshots under OBJ_LOCK,
+;; and encodes every value with xid_encode.
+;; ============================================================================
+XSE_PAIRS equ 8
+XSE_COUNT equ 16
+XSE_LIST  equ 24
+XSE_FRAME equ 24                ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL xx_shared_encode, XSE_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov qword [rbp - XSE_PAIRS], 0
+    mov qword [rbp - XSE_COUNT], 0
+    mov qword [rbp - XSE_LIST], 0
+
+    V_TEST_PTR rbx, rax
+    ja .bad_dict
+    mov rax, [rbx + PyObject.ob_type]
+    IS_TYPE rax, dict_type
+    je .is_dict
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .bad_dict
+.is_dict:
+
+    ; Snapshot (key, value) pairs under OBJ_LOCK.
+    OBJ_LOCK rbx
+    mov r12, [rbx + PyDictObject.dk_nentries]
+    mov r13, [rbx + PyDictObject.entries]
+    xor ecx, ecx
+    xor edx, edx                ; live count
+.cnt_loop:
+    cmp rcx, r12
+    jae .cnt_done
+    imul rax, rcx, DICT_ENTRY_SIZE
+    cmp qword [r13 + rax + DictEntry.key], 0
+    je .cnt_next
+    cmp qword [r13 + rax + DictEntry.hash], -1
+    je .cnt_next
+    inc rdx
+.cnt_next:
+    inc rcx
+    jmp .cnt_loop
+.cnt_done:
+    test rdx, rdx
+    jz .empty_unlock
+    mov [rbp - XSE_COUNT], rdx
+    mov rdi, rdx
+    shl rdi, 4                  ; 16 bytes per (key, val)
+    call ap_malloc
+    test rax, rax
+    jz .oom_unlock
+    mov [rbp - XSE_PAIRS], rax
+    xor ecx, ecx
+    xor r8d, r8d                ; out idx
+.copy_loop:
+    cmp rcx, r12
+    jae .copy_done
+    imul r9, rcx, DICT_ENTRY_SIZE
+    mov r10, [r13 + r9 + DictEntry.key]
+    test r10, r10
+    jz .copy_next
+    cmp qword [r13 + r9 + DictEntry.hash], -1
+    je .copy_next
+    mov r11, [r13 + r9 + DictEntry.value]
+    INCREF_V r10, rdi
+    INCREF_V r11, rdi
+    mov rdi, r8
+    shl rdi, 4
+    mov [rax + rdi], r10
+    mov [rax + rdi + 8], r11
+    inc r8
+.copy_next:
+    inc rcx
+    jmp .copy_loop
+.copy_done:
+    OBJ_UNLOCK rbx
+
+    ; Allocate SharedList = 8 + count * SE_SIZE, zeroed.
+    mov r12, [rbp - XSE_COUNT]
+    imul rdi, r12, SE_SIZE
+    add rdi, 8
+    call ap_malloc
+    test rax, rax
+    jz .oom_pairs
+    mov [rbp - XSE_LIST], rax
+    mov rdi, rax
+    xor esi, esi
+    imul rdx, r12, SE_SIZE
+    add rdx, 8
+    call ap_memset
+    mov rax, [rbp - XSE_LIST]
+    mov [rax], r12
+
+    ; Encode each pair.
+    xor r13d, r13d
+.enc_loop:
+    cmp r13, r12
+    jae .enc_done
+    mov rax, [rbp - XSE_PAIRS]
+    mov rcx, r13
+    shl rcx, 4
+    mov rbx, [rax + rcx]        ; key
+    V_TEST_PTR rbx, rdx
+    ja .bad_key
+    IS_OBJ_TYPE rbx, str_type
+    jne .bad_key
+
+    ; Copy key bytes.
+    mov rax, [rbx + PyStrObject.ob_size]
+    imul rdx, r13, SE_SIZE
+    mov rcx, [rbp - XSE_LIST]
+    lea rcx, [rcx + 8 + rdx]
+    mov [rcx + SE_KLEN], rax
+    test rax, rax
+    jz .enc_val
+    push rcx
+    sub rsp, 8
+    mov rdi, rax
+    call ap_malloc
+    add rsp, 8
+    pop rcx
+    test rax, rax
+    jz .oom_list
+    mov [rcx + SE_KBUF], rax
+    push rcx
+    sub rsp, 8
+    mov rdi, rax
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, [rcx + SE_KLEN]
+    call ap_memcpy
+    add rsp, 8
+    pop rcx
+.enc_val:
+    mov rax, [rbp - XSE_PAIRS]
+    mov rdx, r13
+    shl rdx, 4
+    mov rdi, [rax + rdx + 8]    ; val
+    call xid_encode
+    ERR_NULL .err_list
+    imul rdx, r13, SE_SIZE
+    mov rcx, [rbp - XSE_LIST]
+    mov [rcx + 8 + rdx + SE_XID], rax
+    inc r13
+    jmp .enc_loop
+
+.enc_done:
+    ; Release temp pair refs.
+    xor r13d, r13d
+.rel_ok:
+    cmp r13, r12
+    jae .rel_ok_done
+    mov rax, [rbp - XSE_PAIRS]
+    mov rcx, r13
+    shl rcx, 4
+    mov rdi, [rax + rcx]
+    DECREF_V rdi, rdx
+    mov rax, [rbp - XSE_PAIRS]
+    mov rcx, r13
+    shl rcx, 4
+    mov rdi, [rax + rcx + 8]
+    DECREF_V rdi, rdx
+    inc r13
+    jmp .rel_ok
+.rel_ok_done:
+    mov rdi, [rbp - XSE_PAIRS]
+    call ap_free
+    mov rax, [rbp - XSE_LIST]
+    jmp .done
+
+.empty_unlock:
+    OBJ_UNLOCK rbx
+    RET_NULL
+    jmp .done
+.oom_unlock:
+    OBJ_UNLOCK rbx
+    SET_EXC exc_RuntimeError_type, "out of memory encoding shared dict"
+    RET_NULL
+    jmp .done
+.bad_dict:
+    SET_EXC exc_TypeError_type, "shared must be a dict"
+    RET_NULL
+    jmp .done
+.bad_key:
+    SET_EXC exc_TypeError_type, "shared keys must be strings"
+    jmp .err_list
+.oom_list:
+    SET_EXC exc_RuntimeError_type, "out of memory encoding shared dict"
+.err_list:
+    mov rdi, [rbp - XSE_LIST]
+    call xx_shared_free
+    jmp .free_pairs_err
+.oom_pairs:
+    SET_EXC exc_RuntimeError_type, "out of memory encoding shared dict"
+.free_pairs_err:
+    mov r12, [rbp - XSE_COUNT]
+    xor r13d, r13d
+.rel_err:
+    cmp r13, r12
+    jae .rel_err_done
+    mov rax, [rbp - XSE_PAIRS]
+    mov rcx, r13
+    shl rcx, 4
+    mov rdi, [rax + rcx]
+    DECREF_V rdi, rdx
+    mov rax, [rbp - XSE_PAIRS]
+    mov rcx, r13
+    shl rcx, 4
+    mov rdi, [rax + rcx + 8]
+    DECREF_V rdi, rdx
+    inc r13
+    jmp .rel_err
+.rel_err_done:
+    mov rdi, [rbp - XSE_PAIRS]
+    call ap_free
+    RET_NULL
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xx_shared_encode
+
+;; ============================================================================
+;; xx_shared_apply_and_free(rdi = SharedList*, rsi = globals dict) -> void
+;; Restores every encoded entry into globals and frees the SharedList.
+;; ============================================================================
+XSA_DST   equ 8
+XSA_KEY   equ 16
+XSA_VAL   equ 24
+XSA_FRAME equ 24                ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL xx_shared_apply_and_free, XSA_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - XSA_DST], rsi
+    mov r12, [rbx]              ; count
+    xor r13d, r13d
+.loop:
+    cmp r13, r12
+    jae .done
+    imul rcx, r13, SE_SIZE
+    lea rax, [rbx + 8 + rcx]
+    mov rdi, [rax + SE_KBUF]
+    mov rsi, [rax + SE_KLEN]
+    test rdi, rdi
+    jnz .mk_key
+    lea rdi, [rel xx_empty_cstr]
+.mk_key:
+    call str_new_heap
+    mov [rbp - XSA_KEY], rax
+
+    imul rcx, r13, SE_SIZE
+    mov rdi, [rbx + 8 + rcx + SE_XID]
+    call xid_restore
+    ERR_NULL .key_drop
+    mov [rbp - XSA_VAL], rax
+
+    mov rdi, [rbp - XSA_DST]
+    mov rsi, [rbp - XSA_KEY]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - XSA_VAL]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - XSA_KEY]
+    call obj_decref
+    inc r13
+    jmp .loop
+.key_drop:
+    mov rdi, [rbp - XSA_KEY]
+    call obj_decref
+.done:
+    mov rdi, rbx
+    call xx_shared_free
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC xx_shared_apply_and_free
+
+;; ============================================================================
+;; _xxsubinterpreters.is_shareable(obj) -> bool
+;; Fails: 0
+;; ============================================================================
+XXS_OBJ   equ 8
+XXS_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL xx_is_shareable_w, XXS_FRAME
+    mov qword [rbp - XXS_OBJ], 0
+    lea rdx, [rel xxs_spec]
+    lea rcx, [rbp - XXS_OBJ]
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - XXS_OBJ]
+    call xid_is_shareable
+    test eax, eax
+    jnz .yes
+    RET_FALSE
+    leave
+    ret
+.yes:
+    RET_TRUE
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC xx_is_shareable_w
+
+;; ============================================================================
+;; xx_is_shareable(rdi = Value) -> rax = owned bool
+;; Exported for _xxinterpchannels.
+;; ============================================================================
+DEF_FUNC xx_is_shareable
+    call xid_is_shareable
+    test eax, eax
+    jnz .yes
+    RET_FALSE
+    leave
+    ret
+.yes:
+    RET_TRUE
     leave
     ret
 END_FUNC xx_is_shareable
@@ -1139,11 +1842,15 @@ END_FUNC xx_get_current
 ;; _xxsubinterpreters.is_running(id) -> bool
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL xx_is_running, 8 ; + 1 push = 16, 16-aligned
+XXIR_ID equ 8
+DEF_FUNC_LOCAL xx_is_running, 24 ; + 1 push = 32, 16-aligned
     push rbx
-    cmp rsi, 1
-    jne .nargs
-    mov rdi, [rdi]
+    mov qword [rbp - XXIR_ID], 0
+    lea rdx, [rel xxir_spec]
+    lea rcx, [rbp - XXIR_ID]
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - XXIR_ID]
     call obj_as_index           ; err: checked by js .oai_err
     test rax, rax
     js .oai_err
@@ -1180,11 +1887,6 @@ DEF_FUNC_LOCAL xx_is_running, 8 ; + 1 push = 16, 16-aligned
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
-    jmp .fail
-.nargs:
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel xx_e_nargs]
-    call set_exception
 .fail:
     RET_NULL
     pop rbx
@@ -1192,42 +1894,51 @@ DEF_FUNC_LOCAL xx_is_running, 8 ; + 1 push = 16, 16-aligned
     ret
 END_FUNC xx_is_running
 
+;; ============================================================================
 ;; _xxsubinterpreters.is_isolated(id) -> bool
-DEF_FUNC_LOCAL xx_is_isolated
-    mov rdi, [rdi]
-    call obj_as_index ; err: checked by js below
+;; Fails: 0
+;; ============================================================================
+XXII_ID equ 8
+DEF_FUNC_LOCAL xx_is_isolated, 24 ; + 1 push = 32, 16-aligned
+    push rbx
+    mov qword [rbp - XXII_ID], 0
+    lea rdx, [rel xxii_spec]
+    lea rcx, [rbp - XXII_ID]
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - XXII_ID]
+    call obj_as_index           ; err: checked by js .oai_err
     test rax, rax
     js .oai_err
     mov rdi, rax
     call xx_find
     test rax, rax
     jz .notfound
-    test qword [rax + InterpState.flags], 1
+    test qword [rax + InterpState.flags], ISF_ISOLATED
     jz .no
     RET_TRUE
+    pop rbx
     leave
     ret
 .no:
     RET_FALSE
+    pop rbx
     leave
     ret
 .oai_err:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    test rax, rax
-    jns .fail
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
-.fail:
-    xor eax, eax
-    leave
-    ret
+    jmp .fail
 .notfound:
     lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
-    xor eax, eax
+.fail:
+    RET_NULL
+    pop rbx
     leave
     ret
 END_FUNC xx_is_isolated
@@ -1263,70 +1974,68 @@ DEF_FUNC_LOCAL xx_id_make, 24
     ret
 END_FUNC xx_id_make
 
+;; ============================================================================
 ;; xx_wrap_run_failed(rdi = exception instance) -> rax = RunFailedError instance
-XXW_EXC equ 8
-XXW_NAMELEN equ 16
-XXW_NLEN equ 24
-DEF_FUNC_LOCAL xx_wrap_run_failed, 24
+;; Formats message as "<class '...'>: <msg>" matching CPython 3.12.
+;; ============================================================================
+XXW_EXC   equ 8
+XXW_TSTR  equ 16
+XXW_MSTR  equ 24
+XXW_FRAME equ 24                ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL xx_wrap_run_failed, XXW_FRAME
     push rbx
     push r12
     push r13
     mov [rbp - XXW_EXC], rdi
-    ; type name (last component of tp_name)
-    mov rax, [rdi + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    mov rdi, rsi
-    call ap_strlen
-    lea rcx, [rsi + rax]
-    mov r12, rcx
-.loop:
-    cmp r12, rsi
-    jbe .have_name
-    dec r12
-    cmp byte [r12], '.'
-    jne .loop
-    inc r12
-.have_name:
-    mov [rbp - XXW_NAMELEN], r12
+
+    ; str(type(exc)) -> "<class 'Exception'>"
+    mov rdi, [rdi + PyObject.ob_type]
+    call obj_str                ; err: static/exception type repr
+    mov r12, rax
+    mov [rbp - XXW_TSTR], rax
+
     ; str(exc)
     mov rdi, [rbp - XXW_EXC]
-    call obj_str ; err: Fails only on OOM; ignored
+    call obj_str                ; err: exception str
     mov r13, rax
-    ; build "Name: msg" C string
-    mov rdi, [rbp - XXW_NAMELEN]
-    call ap_strlen
-    mov [rbp - XXW_NLEN], rax
-    mov rdi, [r13 + PyStrObject.ob_size]
-    add rdi, [rbp - XXW_NLEN]
+    mov [rbp - XXW_MSTR], rax
+
+    ; Allocate tlen + 2 (": ") + mlen + 1 (NUL).
+    mov rdi, [r12 + PyStrObject.ob_size]
+    add rdi, [r13 + PyStrObject.ob_size]
     add rdi, 3
     call ap_malloc
     mov rbx, rax
-    mov rsi, [rbp - XXW_NAMELEN]
-    mov rdx, [rbp - XXW_NLEN]
-    mov rdi, rax
+
+    mov rdi, rbx
+    lea rsi, [r12 + PyStrObject.data]
+    mov rdx, [r12 + PyStrObject.ob_size]
     call ap_memcpy
-    mov rcx, [rbp - XXW_NLEN]
-    lea rdi, [rbx + rcx]
-    mov word [rdi], ': '
+
+    mov rcx, [r12 + PyStrObject.ob_size]
+    mov word [rbx + rcx], ': '
+
+    lea rdi, [rbx + rcx + 2]
     lea rsi, [r13 + PyStrObject.data]
     mov rdx, [r13 + PyStrObject.ob_size]
-    mov [rbp - XXW_NAMELEN], rdx
-    lea rdi, [rbx + rcx]
-    add rdi, 2
     call ap_memcpy
-    mov rcx, [rbp - XXW_NLEN]
-    lea rax, [rbx + rcx]
-    add rax, 2
-    add rax, [rbp - XXW_NAMELEN]
-    mov byte [rax], 0
+
+    mov rcx, [r12 + PyStrObject.ob_size]
+    add rcx, [r13 + PyStrObject.ob_size]
+    mov byte [rbx + rcx + 2], 0
+
     mov rdi, [rel xx_run_failed_type]
     mov rsi, rbx
     call exc_from_cstr
     mov r12, rax
+
     mov rdi, rbx
     call ap_free
-    mov rdi, r13
+    mov rdi, [rbp - XXW_TSTR]
     call obj_decref
+    mov rdi, [rbp - XXW_MSTR]
+    call obj_decref
+
     mov rax, r12
     pop r13
     pop r12
@@ -1334,44 +2043,6 @@ DEF_FUNC_LOCAL xx_wrap_run_failed, 24
     leave
     ret
 END_FUNC xx_wrap_run_failed
-
-;; xx_apply_shared(rdi = shared dict, rsi = globals dict) -> nothing
-XXA_SRC equ 8
-XXA_DST equ 16
-DEF_FUNC_LOCAL xx_apply_shared, 24
-    push rbx
-    push r12
-    push r13
-    mov [rbp - XXA_SRC], rdi
-    mov [rbp - XXA_DST], rsi
-    mov rbx, rdi
-    mov r12, [rbx + PyDictObject.entries]
-    mov r13, [rbx + PyDictObject.dk_nentries]
-    xor ecx, ecx
-.loop:
-    cmp rcx, r13
-    jae .done
-    lea rax, [r12 + rcx*8]
-    lea rax, [rax + rcx*8]
-    lea rax, [rax + rcx*8]
-    cmp qword [rax + DictEntry.key], 0
-    je .next
-    cmp qword [rax + DictEntry.hash], -1
-    je .next
-    mov rdi, [rbp - XXA_DST]
-    mov rsi, [rax + DictEntry.key]
-    mov rdx, [rax + DictEntry.value]
-    call dict_set ; err: a dict we own; ignored
-.next:
-    inc rcx
-    jmp .loop
-.done:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC xx_apply_shared
 
 ;; interpid_dealloc(rdi = InterpreterID) -> nothing
 DEF_FUNC_LOCAL interpid_dealloc, 8
@@ -1401,24 +2072,29 @@ DEF_FUNC_LOCAL interpid_digits, 8
 END_FUNC interpid_digits
 
 ;; interpid_str(rdi = InterpreterID) -> rax = decimal string
-DEF_FUNC_LOCAL interpid_str, 8
+DEF_FUNC_LOCAL interpid_str, 16 ; + 2 pushes = 32, 16-aligned
     push rbx
-    mov rbx, rdi
+    push r12
     call interpid_digits
+    mov r12, rax
     mov rdi, rax
     call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, r12
+    call ap_free
+    mov rax, rbx
+    pop r12
     pop rbx
     leave
     ret
 END_FUNC interpid_str
 
 ;; interpid_repr(rdi = InterpreterID) -> rax = "InterpreterID(<id>)"
-XXR_SELF equ 8
-XXR_PREFIX equ 16
-DEF_FUNC_LOCAL interpid_repr, 16
+XXR_PREFIX equ 8
+XXR_DIG    equ 16
+DEF_FUNC_LOCAL interpid_repr, 16 ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
-    mov [rbp - XXR_SELF], rdi
     call interpid_digits
     mov r12, rax
     CSTRING rdi, "InterpreterID("
@@ -1426,19 +2102,27 @@ DEF_FUNC_LOCAL interpid_repr, 16
     mov [rbp - XXR_PREFIX], rax
     mov rdi, r12
     call str_from_cstr_heap
+    mov [rbp - XXR_DIG], rax
+    mov rdi, r12
+    call ap_free
     mov rdi, [rbp - XXR_PREFIX]
-    mov rsi, rax
+    mov rsi, [rbp - XXR_DIG]
     call str_concat ; err: Fails only on OOM; ignored
-    mov r12, rax
+    mov rbx, rax
     mov rdi, [rbp - XXR_PREFIX]
+    call obj_decref
+    mov rdi, [rbp - XXR_DIG]
     call obj_decref
     CSTRING rdi, ")"
     call str_from_cstr_heap
-    mov rdi, r12
+    mov [rbp - XXR_DIG], rax
+    mov rdi, rbx
     mov rsi, rax
     call str_concat ; err: Fails only on OOM; ignored
     mov [rbp - XXR_PREFIX], rax
-    mov rdi, r12
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, [rbp - XXR_DIG]
     call obj_decref
     mov rax, [rbp - XXR_PREFIX]
     pop r12
@@ -1500,20 +2184,17 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     jb .float
     mov rdi, rsi
     call obj_as_index ; err: not an int -> NotImplemented
-    test rax, rax
-    js .notimpl
-    cmp rax, rbx
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .notimpl
     jmp .cmp_done
 .cid:
     mov rax, [rdi + 24]
-    cmp rax, rbx
     jmp .cmp_done
 .float:
-    mov [rbp - XXC_OP], edx
     mov rdi, rsi
-    call math_to_double ; err: checked by test eax below
-    test eax, eax
-    jz .notimpl
+    call math_to_double ; err: returns -1 on error
+    cmp eax, -1
+    je .notimpl
     movsd xmm1, xmm0            ; other as double
     cvtsi2sd xmm0, rbx          ; id as double
     ucomisd xmm0, xmm1          ; id vs other
@@ -1567,72 +2248,50 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     jz .yes
     jmp .no
 .cmp_done:
-    cmp rax, rbx
+    ; rbx = self.id, rax = other int
+    cmp rbx, rax
     setl r12b
     setg r13b
     movzx r12d, r12b
     movzx r13d, r13b
     sub r12d, r13d
+    ; r12d: 1 if self < other, -1 if self > other, 0 if equal
+    mov edx, [rbp - XXC_OP]
     cmp edx, PY_EQ
-    je .eq
+    je .f_eq
     cmp edx, PY_NE
-    je .ne
+    je .f_ne
     cmp edx, PY_LT
-    je .lt
+    je .f_lt
     cmp edx, PY_LE
-    je .le
+    je .f_le
     cmp edx, PY_GT
-    je .gt
+    je .f_gt
     cmp edx, PY_GE
-    je .ge
+    je .f_ge
     jmp .notimpl
-.eq:
-    test r12d, r12d
-    jz .yes
-    jmp .no
-.ne:
-    test r12d, r12d
-    jnz .yes
-    jmp .no
-.lt:
-    cmp r12d, -1
-    je .yes
-    jmp .no
-.le:
-    cmp r12d, -1
-    je .yes
-    test r12d, r12d
-    jz .yes
-    jmp .no
-.gt:
-    cmp r12d, 1
-    je .yes
-    jmp .no
-.ge:
-    cmp r12d, 1
-    je .yes
-    test r12d, r12d
-    jz .yes
-    jmp .no
 .yes:
-    lea rax, [rel bool_true]
-    INCREF rax
+    RET_TRUE
     pop r13
     pop r12
     pop rbx
     leave
     ret
 .no:
-    lea rax, [rel bool_false]
-    INCREF rax
+    RET_FALSE
     pop r13
     pop r12
     pop rbx
     leave
     ret
 .notimpl:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .notimpl_ret
     mov qword [gs:ThreadState.current_exception], 0
-    xor eax, eax
+    call obj_decref
+.notimpl_ret:
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1749,6 +2408,42 @@ xx_interpid_type:
     dq 0
     dq 0
 
+align 8
+xx_xid_box_type:
+    dq 0x00000000FFFFFFFF
+    dq 0
+    dq type_type
+    dq xx_tp_xid_box
+    dq XBOX_SIZE
+    dq xid_box_dealloc
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq TYPE_FLAG_HAVE_GC
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+
 section .text
 ;; xx_exc_make(rdi = name_cstr, rsi = base_type) -> rax = exception type
 XXE_NAME equ 8
@@ -1791,8 +2486,14 @@ END_FUNC xx_exc_make
 
 section .rodata
 xx_tp_interpid: db "_xxsubinterpreters.InterpreterID", 0
+xx_tp_xid_box:  db "_impcore._CrossInterpData", 0
+xx_empty_cstr:  db 0
 CLINIC_SPEC xxc_spec, "create", 0, 0, 0, 0, "isolated"
+CLINIC_SPEC xxd_spec, "destroy", 0, 1, 1, 1, "id"
 CLINIC_SPEC xxr_spec, "run_string", 0, 2, 3, 2, "id", "script", "shared"
+CLINIC_SPEC xxs_spec, "is_shareable", 0, 1, 1, 1, "obj"
+CLINIC_SPEC xxir_spec, "is_running", 0, 1, 1, 1, "id"
+CLINIC_SPEC xxii_spec, "is_isolated", 0, 1, 1, 1, "id"
 CLINIC_SPEC xxid_spec, "InterpreterID", 0, 1, 1, 1, "id", "force"
 align 8
 
@@ -1870,14 +2571,14 @@ DEF_FUNC xxsubinterpreters_module_create, 32
     mov rdi, [rbp - XXM_8]
     call obj_decref
     MODULE_ADD_FUNC_KW xx_create, xx_n_create
-    MODULE_ADD_FUNC xx_destroy, xx_n_destroy
+    MODULE_ADD_FUNC_KW xx_destroy, xx_n_destroy
     MODULE_ADD_FUNC_KW xx_run_string, xx_n_run_string
-    MODULE_ADD_FUNC xx_is_shareable_w, xx_n_is_shareable
+    MODULE_ADD_FUNC_KW xx_is_shareable_w, xx_n_is_shareable
     MODULE_ADD_FUNC xx_list_all, xx_n_list_all
     MODULE_ADD_FUNC xx_get_main, xx_n_get_main
     MODULE_ADD_FUNC xx_get_current, xx_n_get_current
-    MODULE_ADD_FUNC xx_is_running, xx_n_is_running
-    MODULE_ADD_FUNC xx_is_isolated, xx_n_is_isolated
+    MODULE_ADD_FUNC_KW xx_is_running, xx_n_is_running
+    MODULE_ADD_FUNC_KW xx_is_isolated, xx_n_is_isolated
     CSTRING rdi, "_xxsubinterpreters"
     call str_from_cstr_heap
     mov [rbp - XXM_NAME], rax

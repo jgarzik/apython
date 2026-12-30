@@ -668,6 +668,10 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_find_frozen, imc_n_find_frozen
     MODULE_ADD_FUNC impcore_frozen_module_names, imc_n_frozen_names
     MODULE_ADD_FUNC impcore_override_frozen_modules, imc_n_override_frozen
+    extern xx_xid_get
+    extern xx_xid_restore
+    MODULE_ADD_FUNC xx_xid_get, imc_n_xid_get
+    MODULE_ADD_FUNC xx_xid_restore, imc_n_xid_restore
 
     ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
     extern main_unbuffered
@@ -1193,6 +1197,8 @@ imc_n_lock_held:        db "lock_held", 0
 imc_n_as_builtins:      db "_as_builtins", 0
 imc_n_make_union:       db "_make_union", 0
 imc_n_reg_type_alias:   db "_register_type_alias_type", 0
+imc_n_xid_get:          db "_get_crossinterp_data", 0
+imc_n_xid_restore:      db "_restore_crossinterp_data", 0
 imc_n_write_unraisable: db "_write_unraisable", 0
 imc_n_find_frozen:      db "find_frozen", 0
 imc_n_frozen_names:     db "frozen_module_names", 0

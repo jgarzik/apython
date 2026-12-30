@@ -161,10 +161,12 @@ DEF_FUNC_LOCAL xxch_find
     ret
 END_FUNC xxch_find
 
+;; ============================================================================
 ;; xxch_cid_make(rdi = id, rsi = end bits) -> rax = ChannelID Value or 0
+;; ============================================================================
 XCM_16 equ 16
 XCM_8 equ 8
-DEF_FUNC_LOCAL xxch_cid_make, 24
+DEF_FUNC xxch_cid_make, 24
     push rbx
     mov [rbp - XCM_8], rdi
     mov [rbp - XCM_16], rsi
