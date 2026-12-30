@@ -1414,14 +1414,20 @@ DEF_FUNC_LOCAL xxch_recv, XR_FRAME
     pop rdi
 
     ; If send end was closed while non-empty and queue is now empty, finish closing.
+    xor r13d, r13d              ; channel to free after unlock (0 if still open)
     cmp qword [rdi + CHAN_COUNT], 0
     jne .unlock_restore
     cmp dword [rdi + CHAN_CLOSING], 0
     je .unlock_restore
+    mov r13, rdi
     mov qword [rbx + CREF_CHAN], 0
-    call xxch_chan_free
 .unlock_restore:
     RT_UNLOCK_GATED xxch_lock
+    test r13, r13
+    jz .do_restore
+    mov rdi, r13
+    call xxch_chan_free
+.do_restore:
 
     ; Restore XID to a fresh Python value and free the XID.
     mov rdi, r12
@@ -1437,12 +1443,18 @@ DEF_FUNC_LOCAL xxch_recv, XR_FRAME
     ret
 
 .queue_empty:
+    xor r13d, r13d
     cmp dword [rdi + CHAN_CLOSING], 0
     je .empty_unlock
+    mov r13, rdi
     mov qword [rbx + CREF_CHAN], 0
-    call xxch_chan_free
 .empty_unlock:
     RT_UNLOCK_GATED xxch_lock
+    test r13, r13
+    jz .empty_ret
+    mov rdi, r13
+    call xxch_chan_free
+.empty_ret:
     mov rax, [rbp - XR_ARGS + 8]
     test rax, rax
     jz .raise_empty
@@ -2217,10 +2229,12 @@ DEF_FUNC_LOCAL xxch_exc_make, XXE_FRAME
     mov rsi, rbx
     mov rdx, r12
     call type_from_parts
+    mov r12, rax
     mov rdi, [rbp - XXE_VAL]
     call obj_decref
     mov rdi, rbx
     call obj_decref
+    mov rax, r12
     pop r12
     pop rbx
     leave

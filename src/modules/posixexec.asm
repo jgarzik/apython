@@ -710,6 +710,7 @@ DEF_FUNC posix_execve, PXV_FRAME
     test ebx, ebx
     cmovnz rsi, [rbp - PXV_SLOTS]
     call set_oserror
+    jmp .fail
 .isolated:
     SET_EXC exc_RuntimeError_type, "exec not supported for isolated subinterpreters"
 .fail:

@@ -1180,6 +1180,7 @@ END_FUNC impcore_override_frozen_modules
 
 section .bss
 icb_dirs: resq 1               ; [the stand-ins directory], made once
+global native_builtin_cache
 native_builtin_cache: resq 1   ; process-wide cache for compiled-in native modules
 alignb 4
 imp_lock_word:  resd 1         ; futex: 0=unlocked, 1=locked, 2=contended

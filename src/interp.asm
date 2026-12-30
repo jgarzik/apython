@@ -2,9 +2,8 @@
 ;
 ; interp_new allocates and zero-fills an InterpState, takes the next id
 ; from the process counter, and registers it in the interpreter list.
-; interp_unregister removes an interpreter from the list, interp_free
-; releases its synchronization primitives and memory, and interp_current
-; answers the current thread's interpreter through gs.
+; interp_unregister removes an interpreter from the list, and interp_free
+; releases its synchronization primitives and memory.
 
 %include "interpstate.inc"
 %include "macros.inc"

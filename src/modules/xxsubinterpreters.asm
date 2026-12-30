@@ -449,13 +449,13 @@ DEF_FUNC_LOCAL xx_thread_main, XT_FRAME
     call xx_shared_free
 
 .job_finish:
-    mov rax, [gs:ThreadState.current_exception]
+    mov r12, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
-    mov [rbx + InterpState.job_exc], rax
 
     call rt_detach
     lea rdi, [rbx + InterpState.join_lock]
     call pthread_mutex_lock wrt ..plt
+    mov [rbx + InterpState.job_exc], r12
     mov dword [rbx + InterpState.job_done], 1
     lea rdi, [rbx + InterpState.join_cond]
     call pthread_cond_signal wrt ..plt
@@ -719,8 +719,6 @@ DEF_FUNC_LOCAL xx_run_string, XXR_FRAME
     mov rbx, rax
     cmp qword [rbx + InterpState.id], 0
     je .already_running_unlock
-    cmp dword [rbx + InterpState.shutdown], 0
-    jne .not_found_unlock
     cmp dword [rbx + InterpState.running], 0
     jne .already_running_unlock
     mov dword [rbx + InterpState.running], 1
@@ -868,7 +866,6 @@ DEF_FUNC xx_shutdown_all, 16    ; + 2 pushes = 32, 16-aligned
     mov rcx, [rel xx_list]
     mov rbx, [rcx + rax*8]
     mov [rel xx_list_n], rax
-    mov dword [rbx + InterpState.shutdown], 1
     mov edx, [rbx + InterpState.running]
     RT_UNLOCK_GATED xx_list_lock
     test edx, edx
@@ -959,9 +956,6 @@ DEF_FUNC_LOCAL xx_destroy, 16   ; + 2 pushes = 32, 16-aligned
     mov rbx, rax
     cmp dword [rbx + InterpState.running], 0
     jne .running_unlock
-    cmp dword [rbx + InterpState.shutdown], 0
-    jne .not_found_unlock
-    mov dword [rbx + InterpState.shutdown], 1
     mov rdi, rbx
     call xx_remove_locked
     RT_UNLOCK_GATED xx_list_lock
@@ -1813,6 +1807,7 @@ DEF_FUNC_LOCAL xx_list_all, XXL_FRAME
     ret
 .snap_oom:
     RT_UNLOCK_GATED xx_list_lock
+    SET_EXC exc_RuntimeError_type, "out of memory"
     jmp .fail
 .fail_list:
     mov rdi, rbx
@@ -1943,11 +1938,15 @@ DEF_FUNC_LOCAL xx_is_isolated, 24 ; + 1 push = 32, 16-aligned
     call obj_as_index           ; err: checked by js .oai_err
     test rax, rax
     js .oai_err
-    mov rdi, rax
-    call xx_find
+    mov rbx, rax
+    RT_LOCK_GATED xx_list_lock
+    mov rdi, rbx
+    call xx_find_locked
     test rax, rax
-    jz .notfound
-    test qword [rax + InterpState.flags], ISF_ISOLATED
+    jz .notfound_unlock
+    mov rbx, [rax + InterpState.flags]
+    RT_UNLOCK_GATED xx_list_lock
+    test rbx, ISF_ISOLATED
     jz .no
     RET_TRUE
     pop rbx
@@ -1965,7 +1964,8 @@ DEF_FUNC_LOCAL xx_is_isolated, 24 ; + 1 push = 32, 16-aligned
     lea rsi, [rel xx_e_id]
     call set_exception
     jmp .fail
-.notfound:
+.notfound_unlock:
+    RT_UNLOCK_GATED xx_list_lock
     lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
@@ -2355,7 +2355,8 @@ DEF_FUNC_LOCAL interpid_new, 32
     mov rdi, [rbp - XXN_FORCE]
     test rdi, rdi
     jz .check_exist
-    call obj_is_true ; err: checked by test below
+    call obj_is_true
+    ERR_M1 .fail
     test eax, eax
     jnz .have_id
 .check_exist:
@@ -2509,10 +2510,12 @@ DEF_FUNC_LOCAL xx_exc_make, 32
     mov rsi, rbx
     mov rdx, r12
     call type_from_parts
+    mov r12, rax
     mov rdi, [rbp - XXE_VAL]
     call obj_decref
     mov rdi, rbx
     call obj_decref
+    mov rax, r12
     pop r12
     pop rbx
     leave
@@ -2575,8 +2578,6 @@ DEF_FUNC xxsubinterpreters_module_create, 32
     mov rdi, [rbp - XXM_8]
     call obj_decref
     ; InterpreterID type into the module dict
-    lea rdi, [rel xx_interpid_type]
-    xor edi, edi
     call dict_new
     mov rbx, rax
     lea rdi, [rel xx_interpid_type]
@@ -2593,6 +2594,8 @@ DEF_FUNC xxsubinterpreters_module_create, 32
     mov rdx, [rbp - XXM_8]
     call dict_set_str ; err: a fresh dict, cannot fail
     mov rdi, [rbp - XXM_16]
+    call obj_decref
+    mov rdi, [rbp - XXM_8]
     call obj_decref
     lea rdi, [rel xx_interpid_type]
     call type_stamp_methods

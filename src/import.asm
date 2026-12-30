@@ -354,9 +354,13 @@ DEF_FUNC import_init, II_FRAME
 
     ; Cache of native built-in modules for _impcore.create_builtin so
     ; import_fresh_module() can re-import any built-in after removing it from
-    ; sys.modules.
+    ; sys.modules.  Initialize the process-wide native_builtin_cache eagerly
+    ; during single-threaded startup so concurrent readers never race on init.
     call dict_new
     INTERP_SET builtin_cache, rax, rcx
+    call dict_new
+    extern native_builtin_cache
+    mov [rel native_builtin_cache], rax
     CSTRING rdi, "sys"
     call str_intern_cstr
     mov [rbp - II_KEY], rax
