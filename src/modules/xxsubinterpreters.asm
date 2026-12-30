@@ -856,8 +856,9 @@ END_FUNC xx_stop_and_join
 ;; Called from interp_shutdown during process exit to cleanly stop and join any
 ;; idle un-destroyed subinterpreters before finalization begins.
 ;; ============================================================================
-DEF_FUNC xx_shutdown_all, 8     ; + 1 push = 16, 16-aligned
+DEF_FUNC xx_shutdown_all, 16    ; + 2 pushes = 32, 16-aligned
     push rbx
+    push r12
 .loop:
     RT_LOCK_GATED xx_list_lock
     mov rax, [rel xx_list_n]
@@ -873,23 +874,66 @@ DEF_FUNC xx_shutdown_all, 8     ; + 1 push = 16, 16-aligned
     test edx, edx
     jnz .loop
     mov rdi, rbx
+    mov r12, [rbx + InterpState.id]
     call xx_stop_and_join
+    mov rdi, r12
+    call xxch_drop_interpreter
     jmp .loop
 .done_unlock:
     RT_UNLOCK_GATED xx_list_lock
+    pop r12
     pop rbx
     leave
     ret
 END_FUNC xx_shutdown_all
 
 ;; ============================================================================
+;; xx_snapshot_interp_ids() -> rax = ap_malloc'd int64[] (or 0), rdx = count
+;; Returns a snapshot of all currently alive interpreter IDs (main 0 first,
+;; followed by active subinterpreters).  Caller frees rax with ap_free.
+;; ============================================================================
+DEF_FUNC xx_snapshot_interp_ids, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    RT_LOCK_GATED xx_list_lock
+    mov rbx, [rel xx_list_n]
+    lea rdi, [rbx + 1]
+    shl rdi, 3
+    call ap_malloc
+    test rax, rax
+    jz .oom
+    mov qword [rax], 0          ; main interpreter id 0
+    mov rcx, [rel xx_list]
+    xor edx, edx
+.loop:
+    cmp rdx, rbx
+    jae .done
+    mov r8, [rcx + rdx*8]
+    mov r9, [r8 + InterpState.id]
+    mov [rax + rdx*8 + 8], r9
+    inc rdx
+    jmp .loop
+.done:
+    lea rdx, [rbx + 1]
+    RT_UNLOCK_GATED xx_list_lock
+    pop rbx
+    leave
+    ret
+.oom:
+    RT_UNLOCK_GATED xx_list_lock
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+END_FUNC xx_snapshot_interp_ids
+
+;; ============================================================================
 ;; _xxsubinterpreters.destroy(id) -> None
 ;; Fails: 0
 ;; ============================================================================
 XXD_ID    equ 8
-XXD_FRAME equ 16                ; + 1 push = 24 -> pad to 24 (+ 1 = 32)
-DEF_FUNC_LOCAL xx_destroy, 24   ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL xx_destroy, 16   ; + 2 pushes = 32, 16-aligned
     push rbx
+    push r12
     mov qword [rbp - XXD_ID], 0
     lea rdx, [rel xxd_spec]
     lea rcx, [rbp - XXD_ID]
@@ -902,6 +946,7 @@ DEF_FUNC_LOCAL xx_destroy, 24   ; + 1 push = 32, 16-aligned
     test rax, rax
     jz .main_id
     mov rbx, rax
+    mov r12, rax                ; save interp id for xxch_drop_interpreter
     INTERP_GET rax, id
     cmp rax, rbx
     je .cur_id
@@ -923,7 +968,11 @@ DEF_FUNC_LOCAL xx_destroy, 24   ; + 1 push = 32, 16-aligned
 
     mov rdi, rbx
     call xx_stop_and_join
+    mov rdi, r12
+    extern xxch_drop_interpreter
+    call xxch_drop_interpreter
     RET_NONE
+    pop r12
     pop rbx
     leave
     ret
@@ -957,6 +1006,7 @@ DEF_FUNC_LOCAL xx_destroy, 24   ; + 1 push = 32, 16-aligned
     call set_exception
 .fail:
     RET_NULL
+    pop r12
     pop rbx
     leave
     ret
@@ -996,7 +1046,7 @@ END_FUNC xid_is_shareable
 ;; ============================================================================
 ;; xid_free(rdi = CrossInterpData*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL xid_free, 8      ; + 1 push = 16, 16-aligned
+DEF_FUNC xid_free, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     test rbx, rbx
@@ -1024,7 +1074,7 @@ END_FUNC xid_free
 ;; xid_encode(rdi = Value) -> rax = owned CrossInterpData*, or 0 on error
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL xid_encode, 16   ; + 2 pushes = 32, 16-aligned
+DEF_FUNC xid_encode, 16         ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi                ; rbx = input Value
@@ -1166,7 +1216,7 @@ END_FUNC xid_encode
 ;; xid_restore(rdi = CrossInterpData*) -> rax = owned Value, or 0 on error
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL xid_restore, 8   ; + 1 push = 16, 16-aligned
+DEF_FUNC xid_restore, 8         ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rax, [rbx + XID_KIND]
@@ -1211,7 +1261,7 @@ DEF_FUNC_LOCAL xid_restore, 8   ; + 1 push = 16, 16-aligned
 .r_cid:
     mov rdi, [rbx + XID_VAL]
     mov rsi, [rbx + XID_LEN]
-    call xxch_cid_make
+    call xxch_cid_make          ; err: returned directly to caller
 .done:
     pop rbx
     leave
@@ -1664,23 +1714,6 @@ DEF_FUNC_LOCAL xx_is_shareable_w, XXS_FRAME
 END_FUNC xx_is_shareable_w
 
 ;; ============================================================================
-;; xx_is_shareable(rdi = Value) -> rax = owned bool
-;; Exported for _xxinterpchannels.
-;; ============================================================================
-DEF_FUNC xx_is_shareable
-    call xid_is_shareable
-    test eax, eax
-    jnz .yes
-    RET_FALSE
-    leave
-    ret
-.yes:
-    RET_TRUE
-    leave
-    ret
-END_FUNC xx_is_shareable
-
-;; ============================================================================
 ;; _xxsubinterpreters.list_all() -> list of InterpreterID
 ;; Fails: 0
 ;; ============================================================================
@@ -1944,10 +1977,12 @@ DEF_FUNC_LOCAL xx_is_isolated, 24 ; + 1 push = 32, 16-aligned
 END_FUNC xx_is_isolated
 
 
+;; ============================================================================
 ;; xx_id_make(rdi = id, rsi = isolated flag) -> rax = InterpreterID Value
+;; ============================================================================
 XXI_ID equ 8
 XXI_FLAG equ 16
-DEF_FUNC_LOCAL xx_id_make, 24
+DEF_FUNC xx_id_make, 24
     push rbx
     mov [rbp - XXI_ID], rdi
     mov [rbp - XXI_FLAG], rsi

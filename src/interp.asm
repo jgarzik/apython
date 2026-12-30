@@ -178,11 +178,3 @@ DEF_FUNC interp_free, 8         ; + 1 push = 16, 16-aligned
     leave
     ret
 END_FUNC interp_free
-
-;; ============================================================================
-;; interp_current() -> rax = the current thread's InterpState*
-;; ============================================================================
-DEF_FUNC_BARE interp_current
-    mov rax, [gs:ThreadState.interp]
-    ret
-END_FUNC interp_current
