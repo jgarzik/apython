@@ -35,9 +35,7 @@ extern val_from_i64
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern exc_OverflowError_type
 extern exc_RuntimeError_type
-extern exc_Exception_type
 extern str_from_cstr_heap
 extern str_intern_cstr
 extern str_concat
@@ -59,12 +57,8 @@ extern type_from_parts
 extern builtin_func_new
 extern module_new
 extern clinic_bind
-extern str_type
-extern bytes_type
-extern tuple_type
 extern bool_true
 extern bool_false
-extern none_singleton
 extern xx_is_shareable
 
 ; Channel struct offsets (heap, ap_malloc)
