@@ -829,8 +829,9 @@ DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     mov rbx, rdi
     mov [rbp - TSP_NARGS], rsi
 
-    cmp qword [rel tm_strptime_impl], 0
-    jne .tsp_have
+    INTERP_GET rax, tm_strptime
+    test rax, rax
+    jnz .tsp_have
 
     ; The pending keyword names belong to the call in flight, not to the
     ; import about to run a module body.
@@ -864,13 +865,15 @@ DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     mov rax, [rbp - TSP_MOD]
     test rax, rax
     jz .tsp_no_impl
-    mov [rel tm_strptime_impl], rax     ; cache owns ref from dict_get
+    mov rcx, [gs:ThreadState.interp]
+    xchg rax, [rcx + InterpState.tm_strptime]
+    XDECREF_V rax, rdx                  ; cache owns ref from dict_get
 
     mov rax, [rbp - TSP_KW]
     mov [gs:ThreadState.kw_names_pending], rax
 
 .tsp_have:
-    mov rdi, [rel tm_strptime_impl]
+    INTERP_GET rdi, tm_strptime
     mov rsi, rbx
     mov rdx, [rbp - TSP_NARGS]
     call obj_call_n             ; err: 0 goes to the caller as it stands
@@ -897,9 +900,6 @@ END_FUNC time_strptime_func
 section .rodata
 tm_strptime_mod:     db "_strptime", 0
 tm_strptime_attr:    db "_strptime_time", 0
-section .bss
-; _strptime._strptime_time, looked up once and kept for the process.
-tm_strptime_impl: resq 1
 section .text
 
 ;; ============================================================================

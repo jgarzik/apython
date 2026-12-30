@@ -599,13 +599,13 @@ END_FUNC impcore_make_union
 DEF_FUNC_LOCAL impcore_register_type_alias_type
     cmp rsi, 1
     jne .irtat_arity
-    extern union_type_alias_cls
-    cmp qword [rel union_type_alias_cls], 0
-    jne .irtat_done
+    INTERP_GET rcx, union_type_alias
+    test rcx, rcx
+    jnz .irtat_done
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .irtat_done
-    mov [rel union_type_alias_cls], rax
+    INTERP_SET union_type_alias, rax, rcx
 .irtat_done:
     LOAD_NONE rax
     INCREF rax

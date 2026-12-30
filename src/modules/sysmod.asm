@@ -2645,6 +2645,23 @@ DEF_FUNC subinterp_clear_state
 .drop_subclasses:
     extern subclass_clear_interp
     call subclass_clear_interp
+    extern pk_clear_interp
+    call pk_clear_interp
+    ; Release per-interpreter cached Python callables/objects.
+%macro SUBINTERP_DROP_FIELD 1
+    xor rdi, rdi
+    xchg rdi, [rbx + InterpState.%1]
+    XDECREF_V rdi, rcx
+%endmacro
+    SUBINTERP_DROP_FIELD codec_encode
+    SUBINTERP_DROP_FIELD codec_decode
+    SUBINTERP_DROP_FIELD codec_surr
+    SUBINTERP_DROP_FIELD codec_devval
+    SUBINTERP_DROP_FIELD tm_strptime
+    SUBINTERP_DROP_FIELD et_comment_fac
+    SUBINTERP_DROP_FIELD et_pi_fac
+    SUBINTERP_DROP_FIELD wm_last_filters
+    mov qword [rbx + InterpState.union_type_alias], 0
 
     mov r12, [rbx + InterpState.audit_hooks]
     test r12, r12

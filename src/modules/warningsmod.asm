@@ -621,11 +621,12 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .ret_val
-    ; Update wm_last_filters cache atomically; decref previous outside lock.
+    ; Update per-interpreter wm_last_filters cache atomically; decref previous outside lock.
     INCREF_V rax, rcx
     RT_LOCK_GATED wm_state_lock
-    mov rdi, [rel wm_last_filters]
-    mov [rel wm_last_filters], rax
+    mov rdx, [gs:ThreadState.interp]
+    mov rdi, [rdx + InterpState.wm_last_filters]
+    mov [rdx + InterpState.wm_last_filters], rax
     RT_UNLOCK_GATED wm_state_lock
     test rdi, rdi
     jz .ret_val
@@ -641,7 +642,7 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     cmp qword [rbp - WLA_ISFLT], 0
     je .fb_plain
     RT_LOCK_GATED wm_state_lock
-    mov rax, [rel wm_last_filters]
+    INTERP_GET rax, wm_last_filters
     test rax, rax
     jnz .fb_locked_inc
     mov rax, [rbp - WLA_FB]
@@ -2873,8 +2874,9 @@ DEF_FUNC warnings_module_create, WMC_FRAME
     RT_LOCK_GATED wm_state_lock
     mov rdi, [rel wm_filters]
     mov [rel wm_filters], rax
-    mov rsi, [rel wm_last_filters]
-    mov [rel wm_last_filters], rax
+    mov rdx, [gs:ThreadState.interp]
+    mov rsi, [rdx + InterpState.wm_last_filters]
+    mov [rdx + InterpState.wm_last_filters], rax
     RT_UNLOCK_GATED wm_state_lock
     push rsi
     sub rsp, 8
@@ -2976,7 +2978,6 @@ alignb 4
 wm_state_lock:      resd 1
 alignb 8
 wm_filters:         resq 1
-wm_last_filters:    resq 1
 wm_defaultaction:   resq 1
 wm_onceregistry:    resq 1
 wm_filters_version: resq 1

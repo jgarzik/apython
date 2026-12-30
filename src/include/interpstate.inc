@@ -71,6 +71,16 @@ struc InterpState
     .subclass_pad:  resd 1
     .subclass_table: resq 1 ; per-interpreter base_addr -> SubList dict
     .subclass_live: resq 1  ; per-interpreter subclass_table size
+    .pk_state:      resq 1  ; per-interpreter _pickle state array (PKS_COUNT*8)
+    .codec_encode:  resq 1  ; per-interpreter _codecs._encode_text
+    .codec_decode:  resq 1  ; per-interpreter _codecs._decode_text
+    .codec_surr:    resq 1  ; per-interpreter _codecs._encode_surrogates
+    .codec_devval:  resq 1  ; per-interpreter _codecs._dev_validate
+    .union_type_alias: resq 1 ; per-interpreter _typing.TypeAliasType
+    .tm_strptime:   resq 1  ; per-interpreter _strptime._strptime_time
+    .et_comment_fac: resq 1 ; per-interpreter _elementtree Comment factory
+    .et_pi_fac:     resq 1  ; per-interpreter _elementtree PI factory
+    .wm_last_filters: resq 1 ; per-interpreter cached warnings.filters
     .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 

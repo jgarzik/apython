@@ -55,11 +55,9 @@ extern dict_get
 extern dict_new
 extern dict_set
 extern et_add_getset
-extern et_comment_factory
 extern et_element_type
 extern et_ensure_children
 extern et_parseerror_type
-extern et_pi_factory
 extern exc_AssertionError_type
 extern exc_AttributeError_type
 extern exc_IndexError_type
@@ -474,7 +472,7 @@ DEF_FUNC_LOCAL tb_method_init, TBI_FRAME
     cmp rax, rdx
     jne .set_cf
 .def_cf:
-    mov rax, [rel et_comment_factory]
+    INTERP_GET rax, et_comment_fac
     test rax, rax
     jnz .set_cf
     LOAD_NONE rax
@@ -493,7 +491,7 @@ DEF_FUNC_LOCAL tb_method_init, TBI_FRAME
     cmp rax, rdx
     jne .set_pf
 .def_pf:
-    mov rax, [rel et_pi_factory]
+    INTERP_GET rax, et_pi_fac
     test rax, rax
     jnz .set_pf
     LOAD_NONE rax

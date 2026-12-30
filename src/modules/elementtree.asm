@@ -89,11 +89,7 @@ ET_TRASHCAN_LIMIT equ 64
 section .bss
 alignb 8
 global et_parseerror_type
-global et_comment_factory
-global et_pi_factory
 et_parseerror_type: resq 1
-et_comment_factory: resq 1
-et_pi_factory:      resq 1
 
 ; Iterative trashcan state for deeply nested Element trees (test_trashcan: 200k)
 alignb 64
@@ -1681,8 +1677,9 @@ DEF_FUNC_LOCAL et_set_factories_fn, SF_FRAME
     INCREF_V r8, rcx
     INCREF_V r9, rcx
 
-    mov rax, [rel et_comment_factory]
-    mov [rel et_comment_factory], r8
+    mov rdx, [gs:ThreadState.interp]
+    mov rax, [rdx + InterpState.et_comment_fac]
+    mov [rdx + InterpState.et_comment_fac], r8
     test rax, rax
     jnz .have0
     LOAD_NONE rax
@@ -1690,8 +1687,9 @@ DEF_FUNC_LOCAL et_set_factories_fn, SF_FRAME
 .have0:
     mov [rbp - SF_OLD0], rax
 
-    mov rax, [rel et_pi_factory]
-    mov [rel et_pi_factory], r9
+    mov rdx, [gs:ThreadState.interp]
+    mov rax, [rdx + InterpState.et_pi_fac]
+    mov [rdx + InterpState.et_pi_fac], r9
     test rax, rax
     jnz .have1
     LOAD_NONE rax
