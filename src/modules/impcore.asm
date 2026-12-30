@@ -65,23 +65,28 @@ section .text
 ;; imp_create_builtin_native(rdi = name PyStrObject*) -> rax = owned module, or 0
 ;; Fails: 0?
 ;;
-;; Look up a compiled-in module in builtin_modules_cache, lazily instantiating
-;; and caching it from builtin_module_table on first import (serialized under
-;; the reentrant import lock).  Returns 0 with no exception pending if name is
-;; not a compiled-in module, or 0 with current_exception set if create_fn fails.
+;; Look up a compiled-in module in the current interpreter's builtin_cache.
+;; On a miss, ensure the pristine template module exists in the process-wide
+;; native_builtin_cache (created once under native_mod_lock), then clone a
+;; fresh PyModuleObject with a shallow-copied __dict__ for this interpreter
+;; and cache it in InterpState.builtin_cache.  Returns 0 with no exception
+;; pending if name is not a compiled-in module, or 0 with current_exception
+;; set if create_fn fails.
 ;; ============================================================================
 ICBN_NAME  equ 8
 ICBN_FN    equ 16
-ICBN_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+ICBN_TMPL  equ 24
+ICBN_FRAME equ 24               ; + 3 pushes = 48, 16-aligned
 global imp_create_builtin_native
 DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     push rbx
     push r12
+    push r13
     mov [rbp - ICBN_NAME], rdi
 
     INTERP_GET rax, builtin_cache
     test rax, rax
-    jz .icbn_check_global
+    jz .icbn_scan_start
     mov rdi, rax
     mov rsi, [rbp - ICBN_NAME]
     call dict_get
@@ -89,18 +94,8 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     test rax, rax
     jnz .icbn_done
 
-.icbn_check_global:
-    mov rdi, [rel native_builtin_cache]
-    test rdi, rdi
-    jz .icbn_scan_start
-    mov rsi, [rbp - ICBN_NAME]
-    call dict_get
-    ERR_DICT_GET .icbn_miss
-    test rax, rax
-    jnz .icbn_done
-
 .icbn_scan_start:
-    ; Scan read-only builtin_module_table before touching the import lock so
+    ; Scan read-only builtin_module_table before touching any lock so
     ; non-builtin imports pay zero lock overhead.
     mov rbx, [rbp - ICBN_NAME]
     mov r10, [rbx + PyStrObject.ob_size]
@@ -136,28 +131,26 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     jz .icbn_miss
     mov [rbp - ICBN_FN], rax
 
-    ; Double-checked creation under the reentrant global import lock so two
-    ; threads racing on a lazy built-in never run create_fn twice.  Compiled-in
-    ; native modules are cached process-wide (sys and builtins live per
-    ; interpreter in InterpState.builtin_cache, checked above).
-    call imp_acquire_lock
+    ; Obtain (or lazily create once) the pristine template module in
+    ; native_builtin_cache under the brief process-wide native_mod_lock.
+    call native_mod_acquire
     mov rdi, [rel native_builtin_cache]
     test rdi, rdi
-    jnz .icbn_recheck
+    jnz .icbn_recheck_tmpl
     call dict_new
     mov [rel native_builtin_cache], rax
     mov rdi, rax
-.icbn_recheck:
+.icbn_recheck_tmpl:
     mov rsi, [rbp - ICBN_NAME]
     call dict_get
-    ERR_DICT_GET .icbn_unlock_fail
+    ERR_DICT_GET .icbn_tmpl_fail
     test rax, rax
-    jnz .icbn_unlock_ret
+    jnz .icbn_have_tmpl
 
     mov rax, [rbp - ICBN_FN]
     call rax
     test rax, rax
-    jz .icbn_unlock_fail
+    jz .icbn_tmpl_fail
     mov rbx, rax
     mov rdi, rax
     call module_intern_names
@@ -166,16 +159,67 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     mov rdx, rbx
     call dict_set_str
     mov rax, rbx
-.icbn_unlock_ret:
+.icbn_have_tmpl:
+    mov [rbp - ICBN_TMPL], rax
+    call native_mod_release
+
+    ; Double-checked per-interpreter clone under this interpreter's import lock.
+    call imp_acquire_lock
+    INTERP_GET rdi, builtin_cache
+    test rdi, rdi
+    jz .icbn_do_clone
+    mov rsi, [rbp - ICBN_NAME]
+    call dict_get
+    ERR_DICT_GET .icbn_clone_unlock_fail
+    test rax, rax
+    jz .icbn_do_clone
     mov r12, rax
     call imp_release_lock
+    mov rdi, [rbp - ICBN_TMPL]
+    call obj_decref
     mov rax, r12
     jmp .icbn_done
-.icbn_unlock_fail:
+
+.icbn_do_clone:
+    mov rax, [rbp - ICBN_TMPL]
+    mov rdi, [rax + PyModuleObject.mod_dict]
+    extern dict_copy_shallow
+    call dict_copy_shallow
+    test rax, rax
+    jz .icbn_clone_unlock_fail
+    mov rbx, rax                ; copied dict
+    mov rdi, [rbp - ICBN_NAME]
+    mov rsi, rbx
+    call module_new
+    mov r13, rax                ; cloned PyModuleObject*
+    mov rdi, rbx
+    call obj_decref             ; module_new INCREF'd rbx
+    test r13, r13
+    jz .icbn_clone_unlock_fail
+    INTERP_GET rdi, builtin_cache
+    test rdi, rdi
+    jz .icbn_clone_done
+    mov rsi, [rbp - ICBN_NAME]
+    mov rdx, r13
+    call dict_set_str
+.icbn_clone_done:
     call imp_release_lock
+    mov rdi, [rbp - ICBN_TMPL]
+    call obj_decref
+    mov rax, r13
+    jmp .icbn_done
+
+.icbn_clone_unlock_fail:
+    call imp_release_lock
+    mov rdi, [rbp - ICBN_TMPL]
+    call obj_decref
+    jmp .icbn_miss
+.icbn_tmpl_fail:
+    call native_mod_release
 .icbn_miss:
     xor eax, eax
 .icbn_done:
+    pop r13
     pop r12
     pop rbx
     leave
@@ -720,27 +764,95 @@ END_FUNC impcore_module_create
 ;; on SYS_futex so GC never deadlocks while a thread waits for an import.
 ;; ============================================================================
 
-;; imp_acquire_lock() -> void
-DEF_FUNC_LOCAL imp_acquire_lock, 16
+;; native_mod_acquire() / native_mod_release() -> void
+;; Reentrant process-wide lock held briefly while populating pristine module
+;; templates in native_builtin_cache.  Distinct from per-interpreter imp_lock
+;; so holding _imp.acquire_lock() in one interpreter never blocks create().
+DEF_FUNC_LOCAL native_mod_acquire, 16
     mov rcx, [gs:ThreadState.ts_self]
-    cmp [rel imp_lock_owner], rcx
+    cmp [rel native_mod_owner], rcx
+    jne .nma_acquire
+    inc qword [rel native_mod_level]
+    leave
+    ret
+.nma_acquire:
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg [rel native_mod_word], edx
+    jz .nma_owned
+    ALLOW_THREADS_BEGIN
+.nma_wait:
+    mov eax, 2
+    xchg [rel native_mod_word], eax
+    test eax, eax
+    jz .nma_slow_done
+    mov eax, SYS_futex
+    lea rdi, [rel native_mod_word]
+    mov esi, FUTEX_WAIT_PRIVATE
+    mov edx, 2
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    jmp .nma_wait
+.nma_slow_done:
+    ALLOW_THREADS_END
+    mov rcx, [gs:ThreadState.ts_self]
+.nma_owned:
+    mov [rel native_mod_owner], rcx
+    mov qword [rel native_mod_level], 1
+    leave
+    ret
+END_FUNC native_mod_acquire
+
+;; native_mod_release() -> void
+DEF_FUNC_LOCAL native_mod_release
+    mov rcx, [gs:ThreadState.ts_self]
+    cmp [rel native_mod_owner], rcx
+    jne .nmr_done
+    dec qword [rel native_mod_level]
+    jnz .nmr_done
+    mov qword [rel native_mod_owner], 0
+    xor eax, eax
+    xchg [rel native_mod_word], eax
+    cmp eax, 2
+    jne .nmr_done
+    mov eax, SYS_futex
+    lea rdi, [rel native_mod_word]
+    mov esi, FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+.nmr_done:
+    leave
+    ret
+END_FUNC native_mod_release
+
+;; imp_acquire_lock() -> void (per-interpreter reentrant import lock)
+DEF_FUNC_LOCAL imp_acquire_lock, 16
+    mov r8, [gs:ThreadState.interp]
+    mov rcx, [gs:ThreadState.ts_self]
+    cmp [r8 + InterpState.imp_lock_owner], rcx
     jne .ial_acquire
-    inc qword [rel imp_lock_level]
+    inc qword [r8 + InterpState.imp_lock_level]
     leave
     ret
 .ial_acquire:
     xor eax, eax
     mov edx, 1
-    lock cmpxchg [rel imp_lock_word], edx
+    lock cmpxchg [r8 + InterpState.imp_lock_word], edx
     jz .ial_owned
     ALLOW_THREADS_BEGIN
 .ial_wait:
+    mov r8, [gs:ThreadState.interp]
     mov eax, 2
-    xchg [rel imp_lock_word], eax
+    xchg [r8 + InterpState.imp_lock_word], eax
     test eax, eax
     jz .ial_slow_done
     mov eax, SYS_futex
-    lea rdi, [rel imp_lock_word]
+    lea rdi, [r8 + InterpState.imp_lock_word]
     mov esi, FUTEX_WAIT_PRIVATE
     mov edx, 2
     xor r10d, r10d
@@ -750,28 +862,30 @@ DEF_FUNC_LOCAL imp_acquire_lock, 16
     jmp .ial_wait
 .ial_slow_done:
     ALLOW_THREADS_END
+    mov r8, [gs:ThreadState.interp]
     mov rcx, [gs:ThreadState.ts_self]
 .ial_owned:
-    mov [rel imp_lock_owner], rcx
-    mov qword [rel imp_lock_level], 1
+    mov [r8 + InterpState.imp_lock_owner], rcx
+    mov qword [r8 + InterpState.imp_lock_level], 1
     leave
     ret
 END_FUNC imp_acquire_lock
 
 ;; imp_release_lock() -> eax = 0 on success, -1 if current thread does not hold it
 DEF_FUNC_LOCAL imp_release_lock
+    mov r8, [gs:ThreadState.interp]
     mov rcx, [gs:ThreadState.ts_self]
-    cmp [rel imp_lock_owner], rcx
+    cmp [r8 + InterpState.imp_lock_owner], rcx
     jne .irl_not_held
-    dec qword [rel imp_lock_level]
+    dec qword [r8 + InterpState.imp_lock_level]
     jnz .irl_ok
-    mov qword [rel imp_lock_owner], 0
+    mov qword [r8 + InterpState.imp_lock_owner], 0
     xor eax, eax
-    xchg [rel imp_lock_word], eax
+    xchg [r8 + InterpState.imp_lock_word], eax
     cmp eax, 2
     jne .irl_ok
     mov eax, SYS_futex
-    lea rdi, [rel imp_lock_word]
+    lea rdi, [r8 + InterpState.imp_lock_word]
     mov esi, FUTEX_WAKE_PRIVATE
     mov edx, 1
     xor r10d, r10d
@@ -804,19 +918,23 @@ END_FUNC imp_fork_after_parent
 ;; Reset lock futex in child and preserve pre-fork recursion count (level - 1),
 ;; matching CPython's _PyImport_ReInitLock.
 DEF_FUNC_BARE imp_fork_after_child
-    mov rax, [rel imp_lock_level]
+    mov dword [rel native_mod_word], 0
+    mov qword [rel native_mod_owner], 0
+    mov qword [rel native_mod_level], 0
+    mov r8, [gs:ThreadState.interp]
+    mov rax, [r8 + InterpState.imp_lock_level]
     cmp rax, 1
     ja .ifac_nested
-    mov dword [rel imp_lock_word], 0
-    mov qword [rel imp_lock_owner], 0
-    mov qword [rel imp_lock_level], 0
+    mov dword [r8 + InterpState.imp_lock_word], 0
+    mov qword [r8 + InterpState.imp_lock_owner], 0
+    mov qword [r8 + InterpState.imp_lock_level], 0
     ret
 .ifac_nested:
     dec rax
-    mov dword [rel imp_lock_word], 1
+    mov dword [r8 + InterpState.imp_lock_word], 1
     mov rcx, [gs:ThreadState.ts_self]
-    mov [rel imp_lock_owner], rcx
-    mov [rel imp_lock_level], rax
+    mov [r8 + InterpState.imp_lock_owner], rcx
+    mov [r8 + InterpState.imp_lock_level], rax
     ret
 END_FUNC imp_fork_after_child
 
@@ -865,7 +983,8 @@ DEF_FUNC_LOCAL impcore_lock_held
     test rsi, rsi
     jnz .iclh_arity
     xor eax, eax
-    cmp qword [rel imp_lock_owner], 0
+    INTERP_GET rcx, imp_lock_owner
+    test rcx, rcx
     setne al
     RET_BOOL_RAX
     leave
@@ -1181,12 +1300,12 @@ END_FUNC impcore_override_frozen_modules
 section .bss
 icb_dirs: resq 1               ; [the stand-ins directory], made once
 global native_builtin_cache
-native_builtin_cache: resq 1   ; process-wide cache for compiled-in native modules
+native_builtin_cache: resq 1   ; process-wide pristine template modules
 alignb 4
-imp_lock_word:  resd 1         ; futex: 0=unlocked, 1=locked, 2=contended
+native_mod_word:  resd 1       ; futex for native_builtin_cache template creation
 alignb 8
-imp_lock_owner: resq 1         ; owner ThreadState* or 0
-imp_lock_level: resq 1         ; recursion depth
+native_mod_owner: resq 1
+native_mod_level: resq 1
 
 section .rodata
 imc_name:               db "_impcore", 0

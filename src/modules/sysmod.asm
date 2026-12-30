@@ -2170,6 +2170,51 @@ DEF_FUNC_LOCAL sm_clone_list_attr, SCLA_FRAME
 END_FUNC sm_clone_list_attr
 
 ;; ============================================================================
+;; sys_snapshot_startup() -> void
+;; Snapshot main's pristine sys.__dict__, builtins.__dict__, sys.path,
+;; sys.argv, and sys.warnoptions right before user code runs so new
+;; subinterpreters never inherit runtime mutations made by main.
+;; ============================================================================
+DEF_FUNC sys_snapshot_startup, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .done
+    mov rbx, [rax + PyModuleObject.mod_dict]
+    mov rdi, rbx
+    extern dict_copy_shallow
+    call dict_copy_shallow
+    mov [rel startup_sys_dict], rax
+    test rax, rax
+    jz .snap_bi
+    ; Copy startup sys.path, sys.argv, sys.warnoptions into startup_sys_dict
+    ; so mutations to main's lists cannot alter the snapshot.
+    mov rdi, rbx
+    mov rsi, rax
+    lea rdx, [rel sm_path]
+    call sm_clone_list_attr
+    mov rdi, rbx
+    mov rsi, [rel startup_sys_dict]
+    lea rdx, [rel sm_argv]
+    call sm_clone_list_attr
+    mov rdi, rbx
+    mov rsi, [rel startup_sys_dict]
+    lea rdx, [rel sm_warnoptions]
+    call sm_clone_list_attr
+.snap_bi:
+    extern builtins_dict_global
+    mov rdi, [rel builtins_dict_global]
+    test rdi, rdi
+    jz .done
+    call dict_copy_shallow
+    mov [rel startup_builtins_dict], rax
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC sys_snapshot_startup
+
+;; ============================================================================
 ;; sys_module_clone_subinterp() -> eax = 0 on success, -1 on OOM
 ;;
 ;; Initialize the current subinterpreter's isolated sys, builtins, and __main__
@@ -2177,7 +2222,7 @@ END_FUNC sm_clone_list_attr
 ;; subinterpreter's own thread with ThreadState.interp already installed.
 ;; ============================================================================
 SMCS_KEY   equ 8
-SMCS_MAIN  equ 16               ; main sys dict
+SMCS_MAIN  equ 16               ; pristine startup sys dict
 SMCS_FRAME equ 24               ; + 5 pushes = 64, 16-aligned
 DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
     push rbx
@@ -2187,8 +2232,12 @@ DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
     push r15
 
     mov r15, [gs:ThreadState.interp]
+    mov rax, [rel startup_sys_dict]
+    test rax, rax
+    jnz .have_src_sys
     mov rax, [rel sys_module_obj]
     mov rax, [rax + PyModuleObject.mod_dict]
+.have_src_sys:
     mov [rbp - SMCS_MAIN], rax
 
     ; Fresh per-interpreter sys.modules and core builtin_cache.
@@ -2204,15 +2253,34 @@ DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
     mov r13, rax
     mov [r15 + InterpState.builtin_cache], r13
 
-    ; Shallow-copy main's sys.__dict__, then replace mutable interpreter-owned
+    ; Shallow-copy startup sys.__dict__, then replace mutable interpreter-owned
     ; containers (modules, path, argv, warnoptions, meta_path, path_hooks,
-    ; path_importer_cache).
+    ; path_importer_cache) and drop main's stdio streams (recreated by
+    ; _io._init_stdio() in xx_run_bootstrap).
     mov rdi, [rbp - SMCS_MAIN]
-    extern dict_copy_shallow
     call dict_copy_shallow
     test rax, rax
     jz .oom
     mov r12, rax                ; r12 = new sys dict
+
+    ; Clear main's stdio attributes so _io._init_stdio() builds fresh streams.
+%macro SMCS_CLEAR_STDIO 1
+    CSTRING rdi, %1
+    call str_intern_cstr
+    mov [rbp - SMCS_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    LOAD_NONE rdx
+    call dict_set_str
+    mov rdi, [rbp - SMCS_KEY]
+    call obj_decref
+%endmacro
+    SMCS_CLEAR_STDIO "stdin"
+    SMCS_CLEAR_STDIO "stdout"
+    SMCS_CLEAR_STDIO "stderr"
+    SMCS_CLEAR_STDIO "__stdin__"
+    SMCS_CLEAR_STDIO "__stdout__"
+    SMCS_CLEAR_STDIO "__stderr__"
 
     lea rdi, [rel sm_modules]
     call str_intern_cstr
@@ -2284,9 +2352,12 @@ DEF_FUNC sys_module_clone_subinterp, SMCS_FRAME
     mov rdi, [rbp - SMCS_KEY]
     call obj_decref
 
-    ; Fresh builtins module wrapping a shallow copy of builtins_dict_global.
-    extern builtins_dict_global
+    ; Fresh builtins module wrapping a shallow copy of startup_builtins_dict.
+    mov rdi, [rel startup_builtins_dict]
+    test rdi, rdi
+    jnz .have_src_bi
     mov rdi, [rel builtins_dict_global]
+.have_src_bi:
     call dict_copy_shallow
     test rax, rax
     jz .oom
@@ -3004,6 +3075,9 @@ sys_module_obj: resq 1
 
 global sys_stdout_obj
 sys_stdout_obj: resq 1
+
+startup_sys_dict:      resq 1
+startup_builtins_dict: resq 1
 
 ; PEP 525's two hooks, per interpreter.  An event loop installs them so that it
 ; learns about every async generator started under it and can close the ones

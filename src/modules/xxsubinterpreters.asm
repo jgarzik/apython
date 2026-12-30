@@ -149,7 +149,7 @@ xx_e_cur_del:  db "cannot destroy the current interpreter", 0
 xx_e_busy_del: db "cannot destroy interpreter while it is running", 0
 xx_e_thr_del:  db "cannot destroy interpreter while it has running threads", 0
 xx_e_spawn:    db "interpreter creation failed", 0
-xx_boot_src:   db "import _importlib_bootstrap", 0
+xx_boot_src:   db "import _importlib_bootstrap, _io; _io._init_stdio()", 0
 xx_boot_len    equ $ - xx_boot_src - 1
 
 section .text
@@ -235,16 +235,40 @@ END_FUNC xx_remove_locked
 
 ;; ============================================================================
 ;; xx_run_bootstrap() -> eax = 0 on success, -1 on error
-;; Runs "import _importlib_bootstrap" in a temporary dict inside the newly
-;; created subinterpreter so importlib installs its finders and __main__.__loader__.
+;; Runs _importlib_bootstrap and _io._init_stdio() in a temporary dict inside
+;; the newly created subinterpreter, using [pc_dynload, pc_stdlib] via
+;; import_path_override so creation never depends on main's live sys.path.
 ;; ============================================================================
 XRB_FN   equ 8
 XRB_FR   equ 16
-XRB_FRAME equ 16                ; + 3 pushes = 40 -> wait: pad to 24 (+ 3 = 48)
+XRB_OVR  equ 24
 DEF_FUNC_LOCAL xx_run_bootstrap, 24 ; + 3 pushes = 48, 16-aligned
     push rbx
     push r12
     push r13
+
+    ; Build override path list [pc_dynload, pc_stdlib].
+    xor edi, edi
+    call list_new
+    mov [rbp - XRB_OVR], rax
+    extern pc_dynload
+    lea rdi, [rel pc_dynload]
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, [rbp - XRB_OVR]
+    mov rsi, rbx
+    call list_append            ; err: fresh list
+    mov rdi, rbx
+    call obj_decref
+    extern pc_stdlib
+    lea rdi, [rel pc_stdlib]
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, [rbp - XRB_OVR]
+    mov rsi, rbx
+    call list_append            ; err: fresh list
+    mov rdi, rbx
+    call obj_decref
 
     CSTRING rdi, "<subinterp-bootstrap>"
     call str_from_cstr_heap
@@ -269,8 +293,11 @@ DEF_FUNC_LOCAL xx_run_bootstrap, 24 ; + 3 pushes = 48, 16-aligned
     mov rcx, r13
     call frame_new
     mov [rbp - XRB_FR], rax
-    mov rdi, rax
+    mov rax, [rbp - XRB_OVR]
+    mov [gs:ThreadState.import_path_override], rax
+    mov rdi, [rbp - XRB_FR]
     call eval_frame
+    mov qword [gs:ThreadState.import_path_override], 0
     mov rbx, rax
     mov rdi, [rbp - XRB_FR]
     call frame_free
@@ -280,11 +307,16 @@ DEF_FUNC_LOCAL xx_run_bootstrap, 24 ; + 3 pushes = 48, 16-aligned
     call obj_decref
     mov rdi, r12
     call obj_decref
+    mov rdi, [rbp - XRB_OVR]
+    call obj_decref
     cmp qword [gs:ThreadState.current_exception], 0
-    jne .err
+    jne .err_no_ovr
     xor eax, eax
     jmp .done
 .err:
+    mov rdi, [rbp - XRB_OVR]
+    call obj_decref
+.err_no_ovr:
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
     jz .err_ret

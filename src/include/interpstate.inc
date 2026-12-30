@@ -59,7 +59,9 @@ struc InterpState
     .thread_count:  resq 1  ; live _thread.start_new_thread workers in this interp
     .id_refcount:   resq 1  ; live InterpreterID objects referencing this interp
     .requires_idref: resd 1 ; 1: destroy when id_refcount drops to 0
-    .pad_idref:     resd 1
+    .imp_lock_word: resd 1  ; per-interpreter import lock futex
+    .imp_lock_owner: resq 1 ; owner ThreadState* or 0
+    .imp_lock_level: resq 1 ; reentrant recursion depth
     .sigmask:       resb 128 ; parent sigmask inherited by worker thread
 endstruc
 

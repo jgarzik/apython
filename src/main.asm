@@ -934,6 +934,8 @@ DEF_FUNC main, 8
     mov rdi, rax
 .path0_have:
     call sys_path_add_script_dir
+    extern sys_snapshot_startup
+    call sys_snapshot_startup
 
     ; Emit PEP 578 cpython.run_file / cpython.run_stdin / cpython.run_command
     ; (run_module is emitted in _runmodule.py, run_startup/interactivehook/

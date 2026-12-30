@@ -2,6 +2,7 @@
 ; Provides time.time(), time.sleep(), time.process_time() and time.monotonic()
 
 %include "macros.inc"
+%include "interpstate.inc"
 %include "object.inc"
 %include "attach.inc"
 %include "syscall.inc"
@@ -984,22 +985,61 @@ END_FUNC tm_publish_tz
 
 ;; ============================================================================
 ;; time_tzset_func(rdi = the arguments, rsi = how many) -> rax = None
-;; Re-reads $TZ and republishes the four names it sets.
+;; Re-reads $TZ and republishes the four names it sets into the current
+;; interpreter's time module dict.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
     test rsi, rsi
     jnz .tzs_args
+    push rbx
     push r12
-    push r12                            ; a pair, so the call stays aligned
+    xor ebx, ebx
+    CSTRING rdi, "time"
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov r12, rax
+    INTERP_GET rdi, sys_modules
+    test rdi, rdi
+    jz .tzs_try_bcache
+    mov rsi, r12
+    extern dict_get_quiet
+    call dict_get_quiet
+    test rax, rax
+    jnz .tzs_have_mod
+.tzs_try_bcache:
+    INTERP_GET rdi, builtin_cache
+    test rdi, rdi
+    jz .tzs_drop_key
+    mov rsi, r12
+    call dict_get_quiet
+    test rax, rax
+    jz .tzs_drop_key
+.tzs_have_mod:
+    mov rbx, rax
+.tzs_drop_key:
+    mov rdi, r12
+    call obj_decref
     mov r12, [rel tm_module_dict]
+    test rbx, rbx
+    jz .tzs_pub
+    extern module_type
+    IS_OBJ_TYPE rbx, module_type
+    jne .tzs_pub
+    mov r12, [rbx + PyModuleObject.mod_dict]
+.tzs_pub:
     test r12, r12
     jz .tzs_none
     call tm_publish_tz
     ERR_M1 .tzs_fail
 .tzs_none:
+    test rbx, rbx
+    jz .tzs_ret_none
+    mov rdi, rbx
+    call obj_decref
+.tzs_ret_none:
     pop r12
-    pop r12
+    pop rbx
     LOAD_NONE rax
     INCREF rax
     leave
@@ -1009,8 +1049,13 @@ DEF_FUNC_LOCAL time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
     leave
     ret
 .tzs_fail:
+    test rbx, rbx
+    jz .tzs_fail_pop
+    mov rdi, rbx
+    call obj_decref
+.tzs_fail_pop:
     pop r12
-    pop r12
+    pop rbx
     RET_NULL
     leave
     ret
