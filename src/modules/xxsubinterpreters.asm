@@ -32,7 +32,6 @@ extern type_stamp_methods
 extern str_concat
 extern exc_RuntimeError_type
 extern exc_from_cstr
-extern exc_install
 extern obj_str
 extern type_from_parts
 extern tuple_new
@@ -1161,7 +1160,7 @@ END_FUNC xx_exc_make
 section .rodata
 xx_tp_interpid: db "_xxsubinterpreters.InterpreterID", 0
 CLINIC_SPEC xxc_spec, "create", 0, 0, 0, 0, "isolated"
-CLINIC_SPEC xxr_spec, "run_string", 0, 2, 2, 2, "id", "script", "shared"
+CLINIC_SPEC xxr_spec, "run_string", 0, 2, 3, 2, "id", "script", "shared"
 CLINIC_SPEC xxid_spec, "InterpreterID", 0, 1, 1, 1, "id", "force"
 align 8
 

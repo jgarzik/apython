@@ -135,6 +135,10 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     test rax, rax
     jnz .icbn_unlock_ret
 
+    ; create_fn fills a fresh dict, which becomes the module's __dict__;
+    ; the cache dict itself maps names to module objects.
+    call dict_new
+    mov rdi, rax
     mov rax, [rbp - ICBN_FN]
     call rax
     test rax, rax
