@@ -117,11 +117,29 @@ DEF_FUNC_LOCAL shutdown_call, SC_FRAME
 END_FUNC shutdown_call
 
 ;; ============================================================================
+;; subinterp_run_shutdown_hooks() -> nothing
+;;
+;; Run per-interpreter shutdown hooks (threading._shutdown and
+;; atexit._run_exitfuncs) if those modules were loaded in the current
+;; subinterpreter's sys.modules.
+;; ============================================================================
+DEF_FUNC subinterp_run_shutdown_hooks
+    lea rdi, [rel sd_threading]
+    lea rsi, [rel sd_shutdown]
+    call shutdown_call
+    lea rdi, [rel sd_atexit]
+    lea rsi, [rel sd_run_exitfuncs]
+    call shutdown_call
+    leave
+    ret
+END_FUNC subinterp_run_shutdown_hooks
+
+;; ============================================================================
 ;; interp_shutdown() -> nothing
 ;;
-;; Wait for the non-daemon threads, run the atexit callbacks, then close the
-;; GIL to every thread but this one.  Called once, by main, before
-;; finalization begins.
+;; Wait for the non-daemon threads, run the atexit callbacks, shut down any
+;; un-destroyed subinterpreters, then close the GIL to every thread but this
+;; one.  Called once, by main, before finalization begins.
 ;; ============================================================================
 global interp_shutdown
 DEF_FUNC interp_shutdown
@@ -131,6 +149,8 @@ DEF_FUNC interp_shutdown
     lea rdi, [rel sd_impcore]
     lea rsi, [rel sd_atexit_run]
     call shutdown_call
+    extern xx_shutdown_all
+    call xx_shutdown_all
     extern faulthandler_shutdown
     call faulthandler_shutdown
     extern signal_fini
@@ -481,6 +501,8 @@ sd_threading:       db "threading", 0
 sd_shutdown:        db "_shutdown", 0
 sd_impcore:         db "_impcore", 0
 sd_atexit_run:      db "_atexit_run", 0
+sd_atexit:          db "atexit", 0
+sd_run_exitfuncs:   db "_run_exitfuncs", 0
 sd_main:            db "__main__", 0
 sd_sys:             db "sys", 0
 sd_builtins:        db "builtins", 0

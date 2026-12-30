@@ -14,6 +14,7 @@ extern ap_malloc
 extern ap_realloc
 extern ap_free
 extern ap_memset
+extern ap_memmove
 extern pthread_mutex_init
 extern pthread_mutex_destroy
 extern pthread_cond_init
@@ -118,10 +119,48 @@ DEF_FUNC interp_new
 END_FUNC interp_new
 
 ;; ============================================================================
+;; interp_unregister(rdi = InterpState*) -> void
+;; Removes an InterpState* from interp_list under interp_list_lock.
+;; ============================================================================
+DEF_FUNC interp_unregister, 8   ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    RT_LOCK_GATED interp_list_lock
+    mov rcx, [rel interp_list]
+    test rcx, rcx
+    jz .done
+    mov rdx, [rel interp_list_n]
+    xor eax, eax
+.loop:
+    cmp rax, rdx
+    jae .done
+    cmp [rcx + rax*8], rbx
+    je .found
+    inc rax
+    jmp .loop
+.found:
+    lea r8, [rdx - 1]
+    sub r8, rax
+    shl r8, 3
+    jz .shrink
+    lea rdi, [rcx + rax*8]
+    lea rsi, [rdi + 8]
+    mov rdx, r8
+    call ap_memmove
+.shrink:
+    dec qword [rel interp_list_n]
+.done:
+    RT_UNLOCK_GATED interp_list_lock
+    pop rbx
+    leave
+    ret
+END_FUNC interp_unregister
+
+;; ============================================================================
 ;; interp_free(rdi = InterpState*) -> void
 ;; Destroys synchronization primitives and frees the InterpState allocation.
 ;; ============================================================================
-DEF_FUNC_LOCAL interp_free, 8   ; + 1 push = 16, 16-aligned
+DEF_FUNC interp_free, 8         ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     test rbx, rbx
