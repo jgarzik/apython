@@ -1498,14 +1498,17 @@ DEF_FUNC_LOCAL xxch_exc_make, XXE_FRAME
     ret
 END_FUNC xxch_exc_make
 
-;; xxinterpchannels_module_create(rdi = module dict) -> rax = module
+;; ============================================================================
+;; xxinterpchannels_module_create() -> rax = owned module
+;; ============================================================================
 XXM_FRAME equ 24
 XXM_8 equ 8
 XXM_16 equ 16
 DEF_FUNC xxinterpchannels_module_create, 32
     push rbx
     push r12
-    mov r12, rdi
+    call dict_new
+    mov r12, rax
     ; exceptions
     lea rdi, [rel xxch_n_ChannelError]
     lea rsi, [rel exc_RuntimeError_type]
@@ -1660,8 +1663,12 @@ DEF_FUNC xxinterpchannels_module_create, 32
     mov rdi, rax
     mov rsi, r12
     call module_new
+    mov rbx, rax
     mov rdi, [rbp - XXM_8]
     call obj_decref
+    mov rdi, r12
+    call obj_decref
+    mov rax, rbx
     pop r12
     pop rbx
     leave

@@ -81,7 +81,7 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
 
     INTERP_GET rax, builtin_cache
     test rax, rax
-    jz .icbn_miss
+    jz .icbn_check_global
     mov rdi, rax
     mov rsi, [rbp - ICBN_NAME]
     call dict_get
@@ -89,6 +89,17 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     test rax, rax
     jnz .icbn_done
 
+.icbn_check_global:
+    mov rdi, [rel native_builtin_cache]
+    test rdi, rdi
+    jz .icbn_scan_start
+    mov rsi, [rbp - ICBN_NAME]
+    call dict_get
+    ERR_DICT_GET .icbn_miss
+    test rax, rax
+    jnz .icbn_done
+
+.icbn_scan_start:
     ; Scan read-only builtin_module_table before touching the import lock so
     ; non-builtin imports pay zero lock overhead.
     mov rbx, [rbp - ICBN_NAME]
@@ -126,19 +137,23 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     mov [rbp - ICBN_FN], rax
 
     ; Double-checked creation under the reentrant global import lock so two
-    ; threads racing on a lazy built-in never run create_fn twice.
+    ; threads racing on a lazy built-in never run create_fn twice.  Compiled-in
+    ; native modules are cached process-wide (sys and builtins live per
+    ; interpreter in InterpState.builtin_cache, checked above).
     call imp_acquire_lock
-    INTERP_GET rdi, builtin_cache
+    mov rdi, [rel native_builtin_cache]
+    test rdi, rdi
+    jnz .icbn_recheck
+    call dict_new
+    mov [rel native_builtin_cache], rax
+    mov rdi, rax
+.icbn_recheck:
     mov rsi, [rbp - ICBN_NAME]
     call dict_get
     ERR_DICT_GET .icbn_unlock_fail
     test rax, rax
     jnz .icbn_unlock_ret
 
-    ; create_fn fills a fresh dict, which becomes the module's __dict__;
-    ; the cache dict itself maps names to module objects.
-    call dict_new
-    mov rdi, rax
     mov rax, [rbp - ICBN_FN]
     call rax
     test rax, rax
@@ -146,7 +161,7 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     mov rbx, rax
     mov rdi, rax
     call module_intern_names
-    INTERP_GET rdi, builtin_cache
+    mov rdi, [rel native_builtin_cache]
     mov rsi, [rbp - ICBN_NAME]
     mov rdx, rbx
     call dict_set_str
@@ -1161,6 +1176,7 @@ END_FUNC impcore_override_frozen_modules
 
 section .bss
 icb_dirs: resq 1               ; [the stand-ins directory], made once
+native_builtin_cache: resq 1   ; process-wide cache for compiled-in native modules
 alignb 4
 imp_lock_word:  resd 1         ; futex: 0=unlocked, 1=locked, 2=contended
 alignb 8

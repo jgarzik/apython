@@ -2,7 +2,9 @@
 ;
 ; interp_new allocates and zero-fills an InterpState, takes the next id
 ; from the process counter, and registers it in the interpreter list.
-; interp_current answers the current thread's interpreter through gs.
+; interp_unregister removes an interpreter from the list, interp_free
+; releases its synchronization primitives and memory, and interp_current
+; answers the current thread's interpreter through gs.
 
 %include "interpstate.inc"
 %include "macros.inc"
@@ -10,9 +12,12 @@
 
 extern ap_malloc
 extern ap_realloc
+extern ap_free
 extern ap_memset
 extern pthread_mutex_init
+extern pthread_mutex_destroy
 extern pthread_cond_init
+extern pthread_cond_destroy
 
 section .data
 alignb 8
@@ -22,13 +27,19 @@ section .bss
 alignb 64
 interp_list_lock: resd 1
 alignb 8
+global interp_main_ptr
+interp_main_ptr:  resq 1       ; main InterpState* (id 0)
+global interp_list
 interp_list:      resq 1       ; InterpState*[cap]
+global interp_list_n
 interp_list_n:    resq 1
 interp_list_cap:  resq 1
 
 section .text
 
+;; ============================================================================
 ;; interp_new() -> rax = InterpState* (0 on OOM)
+;; ============================================================================
 DEF_FUNC interp_new
     push rbx
     push r12
@@ -42,12 +53,16 @@ DEF_FUNC interp_new
     mov edx, InterpState_size
     call ap_memset
 
-    ; id: next from the process counter (main gets 1)
+    ; id: next from the process counter (main gets 0)
     RT_LOCK_GATED interp_list_lock
     inc qword [rel interp_next_id]
     mov rax, [rel interp_next_id]
     RT_UNLOCK_GATED interp_list_lock
     mov [r12 + InterpState.id], rax
+    test rax, rax
+    jnz .not_main
+    mov [rel interp_main_ptr], r12
+.not_main:
 
     ; mutexes and condvar, zeroed by ap_memset but init is explicit
     lea rdi, [r12 + InterpState.lock]
@@ -65,19 +80,20 @@ DEF_FUNC interp_new
     mov rax, [rel interp_list_n]
     cmp rax, [rel interp_list_cap]
     jb .have_room
-    mov rax, [rel interp_list_cap]
-    shl rax, 1
-    cmp rax, 8
+    mov rbx, [rel interp_list_cap]
+    shl rbx, 1
+    cmp rbx, 8
     jae .grow
-    mov eax, 8
+    mov ebx, 8
 .grow:
     mov rdi, [rel interp_list]
-    mov rsi, rax
+    mov rsi, rbx
+    shl rsi, 3
     call ap_realloc
     test rax, rax
     jz .fail_unlock
     mov [rel interp_list], rax
-    mov [rel interp_list_cap], rsi
+    mov [rel interp_list_cap], rbx
 .have_room:
     mov rax, [rel interp_list_n]
     mov rcx, [rel interp_list]
@@ -91,6 +107,8 @@ DEF_FUNC interp_new
     ret
 .fail_unlock:
     RT_UNLOCK_GATED interp_list_lock
+    mov rdi, r12
+    call interp_free
 .fail:
     xor eax, eax
     pop r12
@@ -99,7 +117,32 @@ DEF_FUNC interp_new
     ret
 END_FUNC interp_new
 
+;; ============================================================================
+;; interp_free(rdi = InterpState*) -> void
+;; Destroys synchronization primitives and frees the InterpState allocation.
+;; ============================================================================
+DEF_FUNC_LOCAL interp_free, 8   ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    test rbx, rbx
+    jz .done
+    lea rdi, [rbx + InterpState.join_cond]
+    call pthread_cond_destroy wrt ..plt
+    lea rdi, [rbx + InterpState.join_lock]
+    call pthread_mutex_destroy wrt ..plt
+    lea rdi, [rbx + InterpState.lock]
+    call pthread_mutex_destroy wrt ..plt
+    mov rdi, rbx
+    call ap_free
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC interp_free
+
+;; ============================================================================
 ;; interp_current() -> rax = the current thread's InterpState*
+;; ============================================================================
 DEF_FUNC_BARE interp_current
     mov rax, [gs:ThreadState.interp]
     ret

@@ -2980,6 +2980,9 @@ DEF_FUNC rt_foreign_enter
 
     mov rdi, rbx
     call tstate_install
+    extern interp_main_ptr
+    mov rax, [rel interp_main_ptr]
+    mov [rbx + ThreadState.interp], rax
     mov edi, [rel rt_tstate_key]
     mov rsi, rbx
     call pthread_setspecific wrt ..plt

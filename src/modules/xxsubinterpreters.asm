@@ -121,7 +121,7 @@ DEF_FUNC_LOCAL xx_find
 END_FUNC xx_find
 
 ;; xx_remove(rdi = InterpState*) -> nothing: drop it from xx_list
-DEF_FUNC_LOCAL xx_remove
+DEF_FUNC_LOCAL xx_remove, 8     ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rel xx_list]
     xor ecx, ecx
@@ -514,13 +514,10 @@ DEF_FUNC_BARE_LOCAL xx_is_shareable_w
     jmp xx_is_shareable
 END_FUNC xx_is_shareable_w
 
-END_FUNC xx_is_shareable_w
-
+;; xx_is_shareable(rdi = obj) -> rax = owned bool
 DEF_FUNC xx_is_shareable
-    ; shareable: None, bool, int, float, str, bytes, tuple of shareable
-    extern none_singleton
-    lea rax, [rel none_singleton]
-    cmp rdi, rax
+    ; shareable: None, int, str, bytes (refined in Phase 3)
+    IS_NONE rdi
     je .yes
     V_IS_INT rdi, rax
     jae .yes
@@ -571,8 +568,8 @@ DEF_FUNC_LOCAL xx_list_all, 24
     test rax, rax
     jz .fail
     mov rbx, rax
-    ; main interpreter (id 1) is always listed first
-    mov edi, 0
+    ; main interpreter (id 0) is always listed first
+    xor edi, edi
     xor esi, esi
     call xx_id_make
     mov [rbp - XXL_I], rax
@@ -611,7 +608,7 @@ END_FUNC xx_list_all
 
 ;; _xxsubinterpreters.get_main() -> InterpreterID of main interpreter
 DEF_FUNC_LOCAL xx_get_main
-    mov edi, 0
+    xor edi, edi
     xor esi, esi
     leave
     jmp xx_id_make
@@ -641,13 +638,18 @@ DEF_FUNC_LOCAL xx_is_running
     je .yes
     cmp qword [rax + InterpState.job], 0
     jne .yes
+    RET_FALSE
+    leave
+    ret
 .yes:
+    RET_TRUE
+    leave
+    ret
 .oai_err:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    cmp rax, 0
-    jl .negative
-.negative:
+    test rax, rax
+    jns .fail
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
@@ -676,13 +678,18 @@ DEF_FUNC_LOCAL xx_is_isolated
     jz .notfound
     test qword [rax + InterpState.flags], 1
     jz .no
+    RET_TRUE
+    leave
+    ret
 .no:
+    RET_FALSE
+    leave
+    ret
 .oai_err:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    cmp rax, 0
-    jl .negative
-.negative:
+    test rax, rax
+    jns .fail
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
@@ -691,7 +698,7 @@ DEF_FUNC_LOCAL xx_is_isolated
     leave
     ret
 .notfound:
-    lea rdi, [rel exc_ValueError_type]
+    lea rdi, [rel exc_RuntimeError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
     xor eax, eax
@@ -944,13 +951,15 @@ END_FUNC interpid_dunder_int
 
 ;; interpid_richcompare(rdi = self, rsi = other, rdx = op) -> rax
 XXC_SELF equ 8
-XXC_OP equ 16
+XXC_OTHER equ 16
+XXC_OP   equ 24
 DEF_FUNC_LOCAL interpid_richcompare, 24
     push rbx
     push r12
     push r13
     mov [rbp - XXC_SELF], rdi
-    mov [rbp - XXC_OP], rsi
+    mov [rbp - XXC_OTHER], rsi
+    mov [rbp - XXC_OP], edx
     mov rbx, [rdi + 24]
     mov rdi, rsi
     V_TEST_PTR rdi, rax
@@ -974,7 +983,7 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     cmp rax, rbx
     jmp .cmp_done
 .float:
-    mov [rbp - 24], edx
+    mov [rbp - XXC_OP], edx
     mov rdi, rsi
     call math_to_double ; err: checked by test eax below
     test eax, eax
@@ -989,7 +998,7 @@ DEF_FUNC_LOCAL interpid_richcompare, 24
     movzx r13d, r13b
     sub r12d, r13d
     ; r12d: 1 if id < other, -1 if id > other, 0 if equal
-    mov edx, [rbp - 24]
+    mov edx, [rbp - XXC_OP]
     cmp edx, PY_EQ
     je .f_eq
     cmp edx, PY_NE
@@ -1145,9 +1154,8 @@ DEF_FUNC_LOCAL interpid_new, 32
 .oai_err:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    cmp rax, 0
-    jl .negative
-.negative:
+    test rax, rax
+    jns .fail
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel xx_e_id]
     call set_exception
@@ -1169,9 +1177,6 @@ DEF_FUNC_LOCAL interpid_new, 32
 END_FUNC interpid_new
 
 section .data
-align 8
-xx_f64_one: dq 0x3FF0000000000000
-
 align 8
 xx_number_methods:
     times 16 dq 0
@@ -1282,14 +1287,17 @@ xx_n_dunder_module: db "__module__", 0
 xx_n_module:      db "_xxsubinterpreters", 0
 
 section .text
-;; xxsubinterpreters_module_create(rdi = module dict) -> rax = module
+;; ============================================================================
+;; xxsubinterpreters_module_create() -> rax = owned module
+;; ============================================================================
 XXM_NAME equ 8
 XXM_8 equ 8
 XXM_16 equ 16
 DEF_FUNC xxsubinterpreters_module_create, 32
     push rbx
     push r12
-    mov r12, rdi
+    call dict_new
+    mov r12, rax
     ; RunFailedError exception type
     lea rdi, [rel xx_n_RunFailedError]
     lea rsi, [rel exc_RuntimeError_type]
@@ -1351,8 +1359,12 @@ DEF_FUNC xxsubinterpreters_module_create, 32
     mov rsi, r12
     extern module_new
     call module_new
+    mov rbx, rax
     mov rdi, [rbp - XXM_NAME]
     call obj_decref
+    mov rdi, r12
+    call obj_decref
+    mov rax, rbx
     pop r12
     pop rbx
     leave
