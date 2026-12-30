@@ -142,3 +142,220 @@ xc.destroy(ch4)
 xi.destroy(i1)
 xi.destroy(i2)
 print("final_list:", [int(x) for x in xi.list_all()])
+
+# --- External review regression coverage (#1, #3, #5-#17, #19) ---
+import _imp
+import atexit
+import builtins
+import codecs
+import copyreg
+import io
+import pickle
+import posix
+import sys
+import time
+
+# #1: exception whose __str__ raises must not segfault (CPython 3.12 prints
+# an unraisable message to stderr on this case, so keep output clean here).
+if sys.implementation.name == "apython":
+    i_r1 = xi.create()
+    try:
+        xi.run_string(
+            i_r1,
+            "class E(Exception):\n    def __str__(self): return 1/0\nraise E()",
+        )
+        raise AssertionError("expected RunFailedError")
+    except xi.RunFailedError:
+        pass
+    xi.destroy(i_r1)
+print("r1_handled: ok")
+
+# #3: late teardown warning (ContextVar + threading.local open file) must not crash
+i_r3 = xi.create()
+xi.run_string(
+    i_r3,
+    "import warnings, contextvars, threading\n"
+    "warnings.simplefilter('ignore')\n"
+    "cv = contextvars.ContextVar('f')\n"
+    "cv.set(open('/dev/null'))\n"
+    "tl = threading.local()\n"
+    "tl.f = open('/dev/null')\n",
+)
+xi.destroy(i_r3)
+print("r3_teardown: ok")
+
+# #5: create() while holding import lock must not deadlock
+_imp.acquire_lock()
+try:
+    i_r5 = xi.create()
+    xi.run_string(i_r5, "import json, decimal; assert decimal.Decimal('1.5') == 1.5")
+    xi.destroy(i_r5)
+finally:
+    _imp.release_lock()
+print("r5_implock: ok")
+
+# #6: destroy must not run or remove main's atexit callbacks
+_r6_ran = []
+atexit.register(_r6_ran.append, "main")
+i_r6 = xi.create()
+xi.run_string(i_r6, "import atexit; atexit.register(lambda: None)")
+xi.destroy(i_r6)
+print("r6_atexit:", _r6_ran, atexit._ncallbacks() >= 1)
+atexit.unregister(_r6_ran.append)
+
+# #7: pickle in subinterpreter must not break main's copyreg registrations
+i_r7 = xi.create()
+xi.run_string(i_r7, "import pickle; assert pickle.loads(pickle.dumps([1, 2])) == [1, 2]")
+xi.destroy(i_r7)
+class _R7Class:
+    pass
+copyreg.pickle(_R7Class, lambda c: (int, (7,)))
+print("r7_pickle:", pickle.loads(pickle.dumps(_R7Class())))
+
+# #8: native modules isolated between interpreters
+i_r8 = xi.create()
+xi.run_string(i_r8, "import posix, time; posix.poison = 1; time.time = lambda: 0")
+xi.destroy(i_r8)
+print("r8_native:", hasattr(posix, "poison"), time.time() > 0)
+
+# #9: class bodies and exec use subinterpreter's builtins
+builtins._r9_main = 999
+i_r9 = xi.create()
+xi.run_string(
+    i_r9,
+    "import builtins\n"
+    "builtins._r9_sub = 123\n"
+    "class C:\n    v = _r9_sub\n"
+    "assert C.v == 123\n"
+    "ns = {}\n"
+    "exec('x = _r9_sub', ns)\n"
+    "assert ns['x'] == 123\n"
+    "try:\n    class D:\n        w = _r9_main\n    assert False\n"
+    "except NameError:\n    pass\n"
+    "try:\n    exec('y = _r9_main', {})\n    assert False\n"
+    "except NameError:\n    pass\n",
+)
+xi.destroy(i_r9)
+del builtins._r9_main
+print("r9_builtins: ok")
+
+# #10: new interpreter does not inherit main's live sys/builtins mutations
+_r10_buf = io.StringIO()
+_r10_old_out = sys.stdout
+sys.stdout = _r10_buf
+sys._r10_leak = 1
+builtins._r10_leak = 2
+try:
+    i_r10 = xi.create()
+    xi.run_string(
+        i_r10,
+        "import sys, builtins\n"
+        "assert not hasattr(sys, '_r10_leak')\n"
+        "assert not hasattr(builtins, '_r10_leak')\n",
+    )
+    xi.destroy(i_r10)
+finally:
+    sys.stdout = _r10_old_out
+    del sys._r10_leak
+    del builtins._r10_leak
+print("r10_snapshot:", repr(_r10_buf.getvalue()))
+
+# #11: recursion limit, int_max_str_digits, and __subclasses__ isolated
+i_r11 = xi.create()
+xi.run_string(
+    i_r11,
+    "import sys\n"
+    "sys.setrecursionlimit(777)\n"
+    "sys.set_int_max_str_digits(5000)\n"
+    "class _R11SubOnly:\n    pass\n"
+    "assert sys.getrecursionlimit() == 777\n"
+    "assert sys.get_int_max_str_digits() == 5000\n"
+    "assert any(c.__name__ == '_R11SubOnly' for c in object.__subclasses__())\n",
+)
+print(
+    "r11_limits:",
+    sys.getrecursionlimit(),
+    sys.get_int_max_str_digits(),
+    any(c.__name__ == "_R11SubOnly" for c in object.__subclasses__()),
+)
+xi.destroy(i_r11)
+
+# #12: channel queued inside another channel survives sender dropping temp ChannelID
+_r12_outer = xc.create()
+xc.send(_r12_outer, xc.create())
+_r12_inner = xc.recv(_r12_outer)
+print("r12_transit:", isinstance(_r12_inner, xc.ChannelID))
+xc.destroy(_r12_inner)
+xc.destroy(_r12_outer)
+
+# #13: cyclic garbage finalized during destroy while module globals remain live
+_r13_r, _r13_w = os.pipe()
+i_r13 = xi.create()
+xi.run_string(
+    i_r13,
+    f"import os\nclass C:\n    def __del__(self):\n        os.write({_r13_w}, b'Z')\n"
+    "a = C()\na.me = a\n",
+)
+xi.destroy(i_r13)
+os.close(_r13_w)
+_r13_data = os.read(_r13_r, 10)
+os.close(_r13_r)
+print("r13_cyclic_gc:", _r13_data)
+
+# #14: dropping InterpreterID automatically ends created interpreter
+for _ in range(5):
+    xi.create()
+print("r14_auto_destroy:", len(xi.list_all()))
+
+# #16: create() succeeds even when main clears sys.path
+_r16_saved = list(sys.path)
+sys.path.clear()
+try:
+    i_r16 = xi.create()
+    xi.run_string(i_r16, "import sys, json; assert len(sys.path) > 0")
+    xi.destroy(i_r16)
+finally:
+    sys.path[:] = _r16_saved
+print("r16_syspath: ok")
+
+# #17: forkpty and preexec_fn rejected in both isolated and non-isolated subinterpreters
+for _iso in (True, False):
+    i_r17 = xi.create(isolated=_iso)
+    for _lbl, _code in [
+        ("forkpty", "import os; os.forkpty()"),
+        ("preexec", "import subprocess; subprocess.run(['true'], preexec_fn=lambda: None)"),
+    ]:
+        try:
+            xi.run_string(i_r17, _code)
+            print("r17", _iso, _lbl, "UNEXPECTED_OK")
+        except xi.RunFailedError as e:
+            print("r17", _iso, _lbl, str(e).split(":", 1)[1].strip())
+    xi.destroy(i_r17)
+
+# #19: run_string accepts str subclasses
+class _R19Str(str):
+    pass
+i_r19 = xi.create()
+xi.run_string(i_r19, _R19Str("val = 99"))
+xi.run_string(i_r19, _R19Str("assert val == 99"))
+xi.destroy(i_r19)
+print("r19_str_sub: ok")
+
+# Audited codec & TypeAliasType isolation
+i_aud = xi.create()
+xi.run_string(
+    i_aud,
+    "import codecs\n"
+    "type _SubAliasA = int\n"
+    "type _SubAliasB = str\n"
+    "assert (_SubAliasA | _SubAliasB) is not None\n"
+    "def _s(n):\n    if n == 'sub_only_enc': return codecs.lookup('utf-8')\n"
+    "codecs.register(_s)\n"
+    "assert 'ok'.encode('sub_only_enc') == b'ok'\n",
+)
+xi.destroy(i_aud)
+try:
+    "ok".encode("sub_only_enc")
+    print("aud_codec: LEAKED")
+except LookupError:
+    print("aud_codec: isolated")
